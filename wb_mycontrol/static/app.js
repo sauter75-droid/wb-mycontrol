@@ -119,7 +119,7 @@
     if (saveTimer) clearTimeout(saveTimer);
     const send = async () => {
       try {
-        await fetch('/api/config', {
+        await fetch('api/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(config),
@@ -389,7 +389,7 @@
     if (!topic || !topic.includes('/')) return;
     const nxt = toggleTracker[topic] ? '0' : '1';
     toggleTracker[topic] = nxt === '1';
-    const resp = await fetch('/api/control/set', {
+    const resp = await fetch('api/control/set', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ topic, value: nxt }),
@@ -445,7 +445,7 @@
       `;
       hdr.querySelector('.sc-name').onchange = (e) => { sc.name = e.target.value.trim() || 'Сцена'; scheduleApply(); populateSelects(); };
       hdr.querySelector('.btn-run-sc').onclick = async () => {
-        await fetch('/api/scene/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sc.id }) });
+        await fetch('api/scene/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sc.id }) });
       };
       hdr.querySelector('.btn-add-step').onclick = () => {
         sc.steps = sc.steps || [];
@@ -585,7 +585,7 @@
   }
 
   async function sendCurtainCmd(id, cmd) {
-    await fetch('/api/curtain/cmd', {
+    await fetch('api/curtain/cmd', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, cmd }),
@@ -761,7 +761,7 @@
   }
 
   function initSse() {
-    const es = new EventSource('/api/events');
+    const es = new EventSource('api/events');
     es.addEventListener('mqtt_status', (e) => {
       const st = JSON.parse(e.data);
       const badge = document.getElementById('mqttBadge');
@@ -780,7 +780,7 @@
 
   async function refreshDevicesFromWb() {
     try {
-      const resp = await fetch('/api/devices');
+      const resp = await fetch('api/devices');
       const data = await resp.json();
       let added = 0;
       (data.devices || []).forEach((dev) => {
@@ -820,14 +820,14 @@
       b.className = 'demo-btn';
       b.textContent = it.label;
       b.onclick = async () => {
-        await fetch('/api/demo/simulate', {
+        await fetch('api/demo/simulate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ topic: it.topic, value: it.val || String(Date.now() % 1000), role: it.role || 'input' }),
         });
         if (it.errOut) {
           setTimeout(() => {
-            fetch('/api/demo/simulate', {
+            fetch('api/demo/simulate', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ topic: it.errOut, value: '1', role: 'output' }),
@@ -887,7 +887,7 @@
     });
 
     document.getElementById('selNightMode').onchange = async (e) => {
-      const res = await (await fetch('/api/night/set', {
+      const res = await (await fetch('api/night/set', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: e.target.value }),
@@ -926,7 +926,7 @@
     document.getElementById('btnConnect').onclick = async () => {
       demoMode = false;
       renderDemoBar();
-      await fetch('/api/mqtt/connect', {
+      await fetch('api/mqtt/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -940,7 +940,7 @@
 
     document.getElementById('btnDemoMode').onclick = async () => {
       demoMode = !demoMode;
-      await fetch('/api/demo/toggle', {
+      await fetch('api/demo/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: demoMode }),
@@ -1042,7 +1042,7 @@
     };
 
     document.getElementById('btnSendRpc').onclick = async () => {
-      const resp = await fetch('/api/rpc/modbus_write', {
+      const resp = await fetch('api/rpc/modbus_write', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1062,7 +1062,7 @@
 
   async function pollRuntimeState() {
     try {
-      const resp = await fetch('/api/state');
+      const resp = await fetch('api/state');
       runtimeState = await resp.json();
       updateNightUi();
       if (document.getElementById('tab-heating').classList.contains('active')) renderHeating();
@@ -1076,7 +1076,7 @@
     bindEvents();
     initSse();
     try {
-      const info = await (await fetch('/api/info')).json();
+      const info = await (await fetch('api/info')).json();
       if (info.ips && info.ips.length) {
         document.getElementById('wifiHint').textContent = `С телефона по Wi-Fi: http://${info.ips[0]}:${info.port}`;
       }
@@ -1085,7 +1085,7 @@
     } catch (_) {}
 
     try {
-      const res = await (await fetch('/api/config')).json();
+      const res = await (await fetch('api/config')).json();
       if (res.config) config = res.config;
     } catch (_) {}
 
