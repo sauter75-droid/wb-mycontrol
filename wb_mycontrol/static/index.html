@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WB MyControl</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Верхняя панель модуля -->
+  <header class="topbar no-print">
+    <div class="topbar-left">
+      <div class="brand">WB MyControl v1.1</div>
+      <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
+      <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
+        <input id="chkEngineEnabled" type="checkbox" checked />
+        <span>Автоматика активна</span>
+      </label>
+      <select id="selNightMode" class="conn-cred" style="width:128px;" title="Режим День / Ночь">
+        <option value="auto">Режим: Авто</option>
+        <option value="day">Режим: День</option>
+        <option value="night">Режим: Ночь</option>
+      </select>
+      <span id="nightBadge" class="status-badge status-off">День</span>
+    </div>
+
+    <div class="topbar-conn">
+      <input id="wbHost" type="text" value="127.0.0.1" placeholder="IP Wiren Board" class="conn-input" />
+      <input id="wbPort" type="number" value="1883" class="conn-port" title="Порт MQTT" />
+      <input id="wbUser" type="text" placeholder="Логин" class="conn-cred" />
+      <input id="wbPass" type="password" placeholder="Пароль" class="conn-cred" />
+      <button id="btnConnect" class="btn btn-primary">Подключить WB</button>
+      <button id="btnDemoMode" class="btn btn-outline">Демо-стенд</button>
+      <span id="mqttBadge" class="status-badge status-off">Не подключено</span>
+    </div>
+  </header>
+
+  <!-- Навигация по встроенным модулям -->
+  <nav class="tabs no-print">
+    <button class="tab active" data-tab="frames">1. Выключатели</button>
+    <button class="tab" data-tab="outputs">2. Свет и выходы</button>
+    <button class="tab" data-tab="scenes">3. Сцены</button>
+    <button class="tab" data-tab="motion">4. Движение</button>
+    <button class="tab" data-tab="curtains">5. Шторы</button>
+    <button class="tab" data-tab="heating">6. Тёплый пол</button>
+    <button class="tab" data-tab="passport">7. Паспорт (PDF)</button>
+    <button class="tab" data-tab="system">8. Контроллер / RPC</button>
+    <div class="tabs-right">
+      <button id="btnApplyConfig" class="btn btn-sm btn-ok">Применить на WB</button>
+      <button id="btnExportJson" class="btn btn-sm btn-outline">Бэкап JSON</button>
+      <label class="btn btn-sm btn-outline">
+        Восстановить JSON
+        <input id="inputImportJson" type="file" accept=".json" hidden />
+      </label>
+    </div>
+  </nav>
+
+  <!-- Панель симулятора для тестов на ПК -->
+  <section id="demoBar" class="demo-bar no-print hidden">
+    <div class="demo-bar-title">
+      Демо-стенд (тест без живого Wiren Board): нажимайте кнопки ниже для проверки захвата, путаницы, света, штор и тёплого пола
+    </div>
+    <div id="demoButtons" class="demo-buttons"></div>
+  </section>
+
+  <!-- Лента событий шины -->
+  <div class="live-ticker no-print">
+    <span class="ticker-label">Шина WB:</span>
+    <span id="tickerText" class="ticker-text">Ожидание событий...</span>
+    <span id="wifiHint" class="wifi-hint"></span>
+  </div>
+
+  <main class="main-wrap">
+
+    <!-- ВКЛАДКА 1: ВЫКЛЮЧАТЕЛИ И РАМКИ -->
+    <section id="tab-frames" class="tab-panel active">
+      <div class="layout-frames">
+        <aside class="rooms-sidebar">
+          <div class="panel-header">
+            <h3>Помещения</h3>
+            <button id="btnAddRoom" class="btn btn-sm btn-primary">+ Добавить</button>
+          </div>
+          <ul id="roomsList" class="rooms-list"></ul>
+        </aside>
+
+        <div class="frames-workspace">
+          <div class="workspace-header">
+            <div>
+              <h2 id="currentRoomTitle">Помещение</h2>
+              <p class="muted">Задайте реальную сетку рамок (например 2x4), прозвоните клавиши и назначьте действия без написания кода.</p>
+            </div>
+            <div class="workspace-actions">
+              <button id="btnRenameRoom" class="btn btn-sm btn-outline">Переименовать</button>
+              <button id="btnDeleteRoom" class="btn btn-sm btn-danger-outline">Удалить</button>
+              <button id="btnAddFrame" class="btn btn-primary">+ Добавить блок выключателей</button>
+            </div>
+          </div>
+          <div id="framesContainer" class="frames-container"></div>
+        </div>
+
+        <aside class="key-editor">
+          <div class="panel-header">
+            <h3>Настройка клавиши</h3>
+            <span id="keyPosBadge" class="key-pos-badge">Не выбрана</span>
+          </div>
+          <div id="keyEditorEmpty" class="empty-state">
+            Кликните по любой клавише в рамке слева, чтобы поймать нажатие со стены и привязать свет или шторы.
+          </div>
+          <div id="keyEditorBody" class="hidden">
+            <div class="field">
+              <label>Название клавиши (для паспорта и заказчика)</label>
+              <input id="keLabel" type="text" placeholder="Например: Люстра центр" />
+            </div>
+
+            <div class="capture-box">
+              <div class="capture-head">
+                <label>Физический вход WB</label>
+                <button id="btnCaptureInput" class="btn btn-capture">Поймать нажатие</button>
+              </div>
+              <input id="keInput" type="text" placeholder="wb-mr6c_12/Input 1" list="inputsDatalist" />
+              <datalist id="inputsDatalist"></datalist>
+
+              <div class="fact-row">
+                <label>Что срабатывает сейчас (факт при путанице)</label>
+                <input id="keCurrentOutput" type="text" placeholder="Заполнится само при нажатии" list="outputsDatalist" />
+              </div>
+              <div id="conflictAlert" class="conflict-alert hidden">
+                Зафиксирована путаница: сейчас дёргается другой выход. Во вкладке "6. Контроллер и RPC" можно отвязать старую матрицу.
+              </div>
+            </div>
+
+            <div class="action-card">
+              <div class="action-card-title">Короткое нажатие</div>
+              <div class="field">
+                <select id="keShortAction">
+                  <option value="toggle">Переключить (вкл/выкл)</option>
+                  <option value="on">Только включить</option>
+                  <option value="off">Только выключить</option>
+                  <option value="run_scene">Запустить сцену (Кино, Ночь и т.д.)</option>
+                  <option value="scene_cycle">Перебор 2 групп (1 / 2 / обе / выкл)</option>
+                  <option value="curtain_toggle">Штора: Открыть / Стоп / Закрыть</option>
+                  <option value="curtain_open">Штора: Открыть</option>
+                  <option value="curtain_close">Штора: Закрыть</option>
+                  <option value="room_off">Мастер: выключить всё в комнате</option>
+                  <option value="home_off">Мастер: выключить всё на объекте</option>
+                  <option value="none">Ничего не делать</option>
+                </select>
+              </div>
+              <div class="field" id="keShortTargetWrap">
+                <label>Целевой выход или штора</label>
+                <div class="target-row">
+                  <select id="keShortTarget"></select>
+                  <button id="btnTestShort" class="btn btn-sm btn-outline">Моргнуть</button>
+                </div>
+              </div>
+              <div class="field hidden" id="keShortTarget2Wrap">
+                <label>Второй выход (для перебора 2 групп)</label>
+                <select id="keShortTarget2"></select>
+              </div>
+            </div>
+
+            <div class="action-card">
+              <div class="action-card-title">Двойное нажатие</div>
+              <div class="field">
+                <select id="keDoubleAction">
+                  <option value="none">Не используется</option>
+                  <option value="run_scene">Запустить сцену</option>
+                  <option value="toggle">Переключить выход</option>
+                  <option value="on">Включить выход</option>
+                  <option value="off">Выключить выход</option>
+                  <option value="room_off">Выключить всё в комнате</option>
+                  <option value="home_off">Выключить всё на объекте</option>
+                </select>
+              </div>
+              <div class="field hidden" id="keDoubleTargetWrap">
+                <select id="keDoubleTarget"></select>
+              </div>
+            </div>
+
+            <div class="action-card">
+              <div class="action-card-title">Длинное нажатие (удержание)</div>
+              <div class="field">
+                <select id="keLongAction">
+                  <option value="none">Не используется</option>
+                  <option value="dim">Переключить яркость диммера</option>
+                  <option value="toggle">Переключить выход</option>
+                  <option value="off">Выключить выход</option>
+                  <option value="room_off">Выключить всё в комнате</option>
+                  <option value="home_off">Выключить всё на объекте</option>
+                </select>
+              </div>
+              <div class="field hidden" id="keLongTargetWrap">
+                <select id="keLongTarget"></select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Заметка</label>
+              <input id="keNote" type="text" placeholder="Комментарий монтажнику" />
+            </div>
+
+            <button id="btnClearKey" class="btn btn-sm btn-danger-outline full-width">Очистить клавишу</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 2: СВЕТ И ВЫХОДЫ -->
+    <section id="tab-outputs" class="tab-panel">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Выходы контроллера (реле, диммеры, нагрузки)</h2>
+            <p class="muted">Прозвоните выходы кнопкой "Моргнуть" и дайте им человеческие названия.</p>
+          </div>
+          <div class="workspace-actions">
+            <button id="btnRefreshDevices" class="btn btn-outline">Обновить с WB</button>
+            <button id="btnAddOutput" class="btn btn-primary">+ Добавить выход</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Канал WB</th>
+                <th>Название</th>
+                <th>Помещение</th>
+                <th>Тип</th>
+                <th>Проверка</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="outputsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <datalist id="outputsDatalist"></datalist>
+    </section>
+
+    <!-- ВКЛАДКА 3: СЦЕНЫ (КИНО, ТЁМНАЯ КОМНАТА, УШЁЛ ИЗ ДОМА) -->
+    <section id="tab-scenes" class="tab-panel">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Сцены ("Кино", "Тёмная комната", "Ушёл из дома", "Ночь")</h2>
+            <p class="muted">Каждую сцену можно запустить из интерфейса, повесить на любую клавишу выключателя или вызвать через Алису / HomeKit (виртуальное устройство mc_system).</p>
+          </div>
+          <div class="workspace-actions">
+            <label style="font-size:12px;display:flex;align-items:center;gap:4px;">
+              Ночь с <input id="nmStart" type="time" value="23:00" style="padding:3px;" />
+              до <input id="nmEnd" type="time" value="07:00" style="padding:3px;" />
+            </label>
+            <button id="btnAddScene" class="btn btn-primary">+ Добавить сцену</button>
+          </div>
+        </div>
+        <div id="scenesContainer" class="frames-container"></div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 4: ДАТЧИКИ ДВИЖЕНИЯ И НОЧНОЙ СВЕТ -->
+    <section id="tab-motion" class="tab-panel">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Сценарии по движению и присутствию</h2>
+            <p class="muted">Автоматически включают свет с разной яркостью днём и ночью. Если свет включили вручную с клавиши, таймер датчика не погасит его.</p>
+          </div>
+          <button id="btnAddMotion" class="btn btn-primary">+ Добавить правило движения</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Название</th>
+                <th>Датчик WB</th>
+                <th>Порог</th>
+                <th>Целевой свет</th>
+                <th>Днём %</th>
+                <th>Ночью %</th>
+                <th>Таймер (с)</th>
+                <th>Опции</th>
+                <th>Статус</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="motionTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 5: ШТОРЫ -->
+    <section id="tab-curtains" class="tab-panel">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Шторы и приводы (с взаимоблокировкой 2 каналов)</h2>
+            <p class="muted">Для каждой шторы модуль сам публикует виртуальное устройство в MQTT (mc_...) для Алисы, HomeKit и HA.</p>
+          </div>
+          <button id="btnAddCurtain" class="btn btn-primary">+ Добавить штору</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Название</th>
+                <th>Помещение</th>
+                <th>Реле Открыть</th>
+                <th>Реле Закрыть</th>
+                <th>Время хода (с)</th>
+                <th>Управление</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="curtainsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 4: ТЁПЛЫЙ ПОЛ -->
+    <section id="tab-heating" class="tab-panel">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Тёплый пол и термостаты (с защитой от перегрева и отвала датчика)</h2>
+            <p class="muted">Если датчик пропадёт с шины (#error) или температура превысит максимум, модуль сам отключит нагрев.</p>
+          </div>
+          <button id="btnAddHeating" class="btn btn-primary">+ Добавить зону</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Зона</th>
+                <th>Датчик температуры</th>
+                <th>Реле / клапан</th>
+                <th>Уставка (C)</th>
+                <th>Гист. (C)</th>
+                <th>Макс (C)</th>
+                <th>Статус</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="heatingTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 5: ПАСПОРТ PDF -->
+    <section id="tab-passport" class="tab-panel">
+      <div class="passport-toolbar no-print">
+        <div>
+          <h2>Паспорт выключателей и план исправления путаницы</h2>
+          <p class="muted">Готовый лист для печати или сохранения в PDF для заказчика и монтажника.</p>
+        </div>
+        <button id="btnPrintPassport" class="btn btn-primary">Печать / Сохранить в PDF</button>
+      </div>
+      <div id="passportContent" class="passport-sheet"></div>
+    </section>
+
+    <!-- ВКЛАДКА 6: КОНТРОЛЛЕР, RPC И ЛОГ -->
+    <section id="tab-system" class="tab-panel">
+      <div class="export-grid">
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Прямая запись регистра Modbus (MQTT RPC)</h2>
+              <p class="muted">Позволяет отвязать вход реле WB-MR от локального выхода прямо через MQTT без SSH. Для WB-MR: регистр режима входа = 8 + номер входа (например, вход 1 это регистр 9), значение 5 = только Modbus (отвязан).</p>
+            </div>
+          </div>
+          <div class="rpc-grid">
+            <div class="field"><label>Порт RS-485</label><input id="rpcPort" type="text" value="/dev/ttyRS485-1" /></div>
+            <div class="field"><label>Скорость</label><input id="rpcBaud" type="number" value="9600" /></div>
+            <div class="field"><label>Modbus адрес (slave)</label><input id="rpcSlave" type="number" value="12" /></div>
+            <div class="field"><label>Регистр (десятичный)</label><input id="rpcReg" type="number" value="9" /></div>
+            <div class="field"><label>Значение (5 = отвязать вход)</label><input id="rpcVal" type="number" value="5" /></div>
+          </div>
+          <button id="btnSendRpc" class="btn btn-primary">Отправить запись регистра (0x06)</button>
+          <div id="rpcResult" class="muted" style="margin-top:8px;"></div>
+
+          <div class="divider"></div>
+          <h3>Конфликты (где нужно отвязать старую связь)</h3>
+          <div id="matrixChecklist" class="checklist-box"></div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Живой журнал работы движка</h2>
+              <p class="muted">Последние события, срабатывания кнопок, штор, термостатов и RPC.</p>
+            </div>
+          </div>
+          <pre id="liveLogBox" class="code-box"></pre>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

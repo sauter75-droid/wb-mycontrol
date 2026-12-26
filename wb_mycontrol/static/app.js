@@ -1,0 +1,1098 @@
+// Фронтенд встроенного модуля WB MyControl.
+// Работает напрямую с Python-движком на контроллере Wiren Board (или на ПК в режиме теста).
+
+(function () {
+  'use strict';
+
+  function uid(prefix) {
+    return (prefix || 'id') + '_' + Math.random().toString(36).slice(2, 9);
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [] };
+  let runtimeState = { isNight: false, curtains: {}, heating: {}, motion: {}, logs: [] };
+  let selectedRoomId = null;
+  let selectedKeyRef = null;
+  let captureListening = false;
+  let lastCaptureTime = 0;
+  let lastCapturedKeyRef = null;
+  let demoMode = false;
+  let toggleTracker = {};
+  let discoveredInputs = new Set([
+    'wb-mr6c_12/Input 1',
+    'wb-mr6c_12/Input 2',
+    'wb-mr6c_12/Input 3',
+    'wb-mcm8_20/Input 1',
+    'wb-mcm8_20/Input 2',
+  ]);
+
+  const POST_TYPES = [
+    { value: '1gang', label: '1 клавиша' },
+    { value: '2gang', label: '2 клавиши' },
+    { value: '3gang', label: '3 клавиши' },
+    { value: 'socket', label: 'Розетка' },
+    { value: 'thermostat', label: 'Термостат' },
+    { value: 'empty', label: 'Пусто' },
+  ];
+
+  const LOAD_TYPES = {
+    light: 'Свет (реле)',
+    dimmer: 'Диммер / лента',
+    curtain: 'Штора / привод',
+    heating: 'Тёплый пол',
+    vent: 'Вентиляция',
+    other: 'Другое',
+  };
+
+  const ACTION_LABELS = {
+    toggle: 'Вкл/Выкл',
+    on: 'Включить',
+    off: 'Выключить',
+    run_scene: 'Запустить сцену',
+    scene_cycle: 'Перебор 2 групп',
+    curtain_toggle: 'Штора (Откр/Стоп/Закр)',
+    curtain_open: 'Штора Открыть',
+    curtain_close: 'Штора Закрыть',
+    room_off: 'Выкл всё в комнате',
+    home_off: 'Выкл всё на объекте',
+    dim: 'Яркость диммера',
+    none: 'Не используется',
+  };
+
+  function createKey(idx) {
+    return {
+      id: uid('key'), index: idx, label: '', input: '', currentOutput: '',
+      shortAction: 'toggle', shortTarget: '', shortTarget2: '',
+      doubleAction: 'none', doubleTarget: '', longAction: 'none', longTarget: '', note: '',
+    };
+  }
+
+  function createPost(type) {
+    const t = type || '1gang';
+    const n = t === '3gang' ? 3 : t === '2gang' ? 2 : t === '1gang' ? 1 : 0;
+    const keys = [];
+    for (let i = 0; i < n; i++) keys.push(createKey(i));
+    return { id: uid('post'), type: t, keys };
+  }
+
+  function createFrame(title, rows, cols) {
+    const grid = [];
+    for (let r = 0; r < rows; r++) {
+      const row = [];
+      for (let c = 0; c < cols; c++) row.push(createPost('1gang'));
+      grid.push(row);
+    }
+    return { id: uid('frame'), title: title || 'Блок выключателей', rows, cols, grid };
+  }
+
+  function getRoom(id) {
+    return (config.rooms || []).find((r) => r.id === id) || null;
+  }
+
+  function getOutputInfo(topic) {
+    return (config.outputs || []).find((o) => o.topic === topic) || null;
+  }
+
+  function getSelectedKey() {
+    if (!selectedKeyRef) return null;
+    const room = getRoom(selectedKeyRef.roomId);
+    if (!room) return null;
+    const frame = room.frames.find((f) => f.id === selectedKeyRef.frameId);
+    if (!frame || !frame.grid[selectedKeyRef.r] || !frame.grid[selectedKeyRef.r][selectedKeyRef.c]) return null;
+    return frame.grid[selectedKeyRef.r][selectedKeyRef.c].keys[selectedKeyRef.keyIndex] || null;
+  }
+
+  function hasConflict(key) {
+    return Boolean(key && key.currentOutput && key.shortTarget && key.currentOutput.trim() !== key.shortTarget.trim());
+  }
+
+  // Сохранение конфигурации напрямую в Python-движок на контроллере
+  let saveTimer = null;
+  function scheduleApply(immediate) {
+    if (saveTimer) clearTimeout(saveTimer);
+    const send = async () => {
+      try {
+        await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(config),
+        });
+      } catch (_) {}
+    };
+    if (immediate) send();
+    else saveTimer = setTimeout(send, 450);
+  }
+
+  // ============================================================================
+  // Вкладка 1: Помещения, рамки и редактор клавиши
+  // ============================================================================
+
+  function renderRooms() {
+    const ul = document.getElementById('roomsList');
+    ul.innerHTML = '';
+    (config.rooms || []).forEach((room) => {
+      let keyCnt = 0;
+      room.frames.forEach((f) => f.grid.forEach((row) => row.forEach((p) => { keyCnt += p.keys.length; })));
+      const li = document.createElement('li');
+      li.className = 'room-item' + (room.id === selectedRoomId ? ' active' : '');
+      li.innerHTML = `<span>${escapeHtml(room.name)}</span><span class="room-count">${room.frames.length} / ${keyCnt}</span>`;
+      li.onclick = () => {
+        selectedRoomId = room.id;
+        selectedKeyRef = null;
+        stopCapture();
+        renderAll();
+      };
+      ul.appendChild(li);
+    });
+  }
+
+  function renderFrames() {
+    const room = getRoom(selectedRoomId);
+    document.getElementById('currentRoomTitle').textContent = room ? room.name : 'Нет помещения';
+    const container = document.getElementById('framesContainer');
+    container.innerHTML = '';
+    if (!room) return;
+
+    if (!room.frames.length) {
+      container.innerHTML = '<div class="panel-card empty-state">Нет блоков выключателей. Нажмите "+ Добавить блок выключателей".</div>';
+      return;
+    }
+
+    room.frames.forEach((frame) => {
+      const card = document.createElement('div');
+      card.className = 'frame-card';
+
+      const header = document.createElement('div');
+      header.className = 'frame-header';
+
+      const tInput = document.createElement('input');
+      tInput.className = 'frame-title-input';
+      tInput.value = frame.title;
+      tInput.onchange = () => { frame.title = tInput.value.trim() || 'Блок'; scheduleApply(); };
+
+      const controls = document.createElement('div');
+      controls.className = 'frame-controls';
+      controls.innerHTML = `
+        <label>Рядов: <select class="sel-rows">${[1, 2, 3, 4].map((n) => `<option value="${n}" ${frame.rows === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Постов: <select class="sel-cols">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${frame.cols === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <button class="btn btn-sm btn-danger-outline btn-del-frame">Удалить</button>
+      `;
+      controls.querySelector('.sel-rows').onchange = (e) => { resizeFrame(frame, Number(e.target.value), frame.cols); scheduleApply(); renderAll(); };
+      controls.querySelector('.sel-cols').onchange = (e) => { resizeFrame(frame, frame.rows, Number(e.target.value)); scheduleApply(); renderAll(); };
+      controls.querySelector('.btn-del-frame').onclick = () => {
+        if (!confirm(`Удалить блок "${frame.title}"?`)) return;
+        room.frames = room.frames.filter((f) => f.id !== frame.id);
+        selectedKeyRef = null;
+        scheduleApply();
+        renderAll();
+      };
+
+      header.appendChild(tInput);
+      header.appendChild(controls);
+      card.appendChild(header);
+
+      const wall = document.createElement('div');
+      wall.className = 'wall-frame';
+
+      frame.grid.forEach((row, r) => {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'wall-row';
+        row.forEach((post, c) => {
+          const postEl = document.createElement('div');
+          postEl.className = 'wall-post';
+
+          const pHead = document.createElement('div');
+          pHead.className = 'post-header';
+          pHead.innerHTML = `<span>Р${r + 1}-П${c + 1}</span>`;
+
+          const typeSel = document.createElement('select');
+          typeSel.className = 'post-type-select';
+          POST_TYPES.forEach((pt) => {
+            const opt = document.createElement('option');
+            opt.value = pt.value;
+            opt.textContent = pt.label;
+            if (post.type === pt.value) opt.selected = true;
+            typeSel.appendChild(opt);
+          });
+          typeSel.onchange = () => {
+            post.type = typeSel.value;
+            const need = post.type === '3gang' ? 3 : post.type === '2gang' ? 2 : post.type === '1gang' ? 1 : 0;
+            while (post.keys.length < need) post.keys.push(createKey(post.keys.length));
+            if (post.keys.length > need) post.keys = post.keys.slice(0, need);
+            selectedKeyRef = null;
+            scheduleApply();
+            renderAll();
+          };
+          pHead.appendChild(typeSel);
+          postEl.appendChild(pHead);
+
+          if (!post.keys.length) {
+            const stub = document.createElement('div');
+            stub.className = 'post-non-switch';
+            stub.textContent = POST_TYPES.find((x) => x.value === post.type)?.label || 'Пусто';
+            postEl.appendChild(stub);
+          } else {
+            const keysWrap = document.createElement('div');
+            keysWrap.className = 'post-keys';
+            post.keys.forEach((key, ki) => {
+              const isSel = selectedKeyRef && selectedKeyRef.frameId === frame.id && selectedKeyRef.r === r && selectedKeyRef.c === c && selectedKeyRef.keyIndex === ki;
+              const conflict = hasConflict(key);
+              const configured = Boolean(key.input && (key.shortTarget || ['room_off', 'home_off'].includes(key.shortAction)));
+              const kEl = document.createElement('div');
+              kEl.className = 'switch-key' + (isSel ? ' selected' : '') + (conflict ? ' conflict' : configured ? ' configured' : '');
+
+              const outInfo = getOutputInfo(key.shortTarget);
+              const curtInfo = (config.curtains || []).find((x) => x.id === key.shortTarget);
+              const sceneInfo = (config.scenes || []).find((x) => x.id === key.shortTarget);
+              const title = key.label || (sceneInfo ? sceneInfo.name : '') || (curtInfo ? curtInfo.name : '') || (outInfo ? outInfo.name : '') || `Кл ${ki + 1}`;
+              let badges = '';
+              if (conflict) badges += '<span class="mini-tag warn">Путаница</span>';
+              else if (configured) badges += '<span class="mini-tag ok">OK</span>';
+              if (key.doubleAction && key.doubleAction !== 'none') badges += '<span class="mini-tag">2x</span>';
+              if (key.longAction && key.longAction !== 'none') badges += '<span class="mini-tag">Удерж</span>';
+
+              kEl.innerHTML = `<div class="key-title">${escapeHtml(title)}</div><div class="key-meta">${escapeHtml(key.input || 'Нет входа')}</div><div class="key-badges">${badges}</div>`;
+              kEl.onclick = () => {
+                selectedKeyRef = { roomId: room.id, frameId: frame.id, r, c, keyIndex: ki };
+                stopCapture();
+                renderFrames();
+                renderKeyEditor();
+              };
+              keysWrap.appendChild(kEl);
+            });
+            postEl.appendChild(keysWrap);
+          }
+          rowEl.appendChild(postEl);
+        });
+        wall.appendChild(rowEl);
+      });
+      card.appendChild(wall);
+      container.appendChild(card);
+    });
+  }
+
+  function resizeFrame(frame, nr, nc) {
+    const ng = [];
+    for (let r = 0; r < nr; r++) {
+      const row = [];
+      for (let c = 0; c < nc; c++) {
+        row.push(frame.grid[r] && frame.grid[r][c] ? frame.grid[r][c] : createPost('1gang'));
+      }
+      ng.push(row);
+    }
+    frame.rows = nr;
+    frame.cols = nc;
+    frame.grid = ng;
+  }
+
+  function renderKeyEditor() {
+    const key = getSelectedKey();
+    document.getElementById('keyEditorEmpty').classList.toggle('hidden', Boolean(key));
+    document.getElementById('keyEditorBody').classList.toggle('hidden', !key);
+    document.getElementById('keyPosBadge').textContent = key
+      ? `Р${selectedKeyRef.r + 1}-П${selectedKeyRef.c + 1}-К${selectedKeyRef.keyIndex + 1}`
+      : 'Не выбрана';
+    if (!key) return;
+
+    populateSelects();
+    document.getElementById('keLabel').value = key.label || '';
+    document.getElementById('keInput').value = key.input || '';
+    document.getElementById('keCurrentOutput').value = key.currentOutput || '';
+    document.getElementById('keShortAction').value = key.shortAction || 'toggle';
+    document.getElementById('keShortTarget').value = key.shortTarget || '';
+    document.getElementById('keShortTarget2').value = key.shortTarget2 || '';
+    document.getElementById('keDoubleAction').value = key.doubleAction || 'none';
+    document.getElementById('keDoubleTarget').value = key.doubleTarget || '';
+    document.getElementById('keLongAction').value = key.longAction || 'none';
+    document.getElementById('keLongTarget').value = key.longTarget || '';
+    document.getElementById('keNote').value = key.note || '';
+    updateKeyEditorVisibility(key);
+  }
+
+  function updateKeyEditorVisibility(key) {
+    const sa = key.shortAction;
+    document.getElementById('keShortTargetWrap').classList.toggle('hidden', ['room_off', 'home_off', 'none'].includes(sa));
+    document.getElementById('keShortTarget2Wrap').classList.toggle('hidden', sa !== 'scene_cycle');
+    document.getElementById('keDoubleTargetWrap').classList.toggle('hidden', ['none', 'room_off', 'home_off'].includes(key.doubleAction));
+    document.getElementById('keLongTargetWrap').classList.toggle('hidden', ['none', 'room_off', 'home_off'].includes(key.longAction));
+    document.getElementById('conflictAlert').classList.toggle('hidden', !hasConflict(key));
+  }
+
+  function populateSelects() {
+    const optsHtml = ['<option value="">-- Выберите выход, штору или сцену --</option>'];
+    (config.scenes || []).forEach((s) => {
+      optsHtml.push(`<option value="${escapeHtml(s.id)}">[Сцена] ${escapeHtml(s.name)}</option>`);
+    });
+    (config.curtains || []).forEach((c) => {
+      optsHtml.push(`<option value="${escapeHtml(c.id)}">[Штора] ${escapeHtml(c.name)}</option>`);
+    });
+    (config.outputs || []).forEach((o) => {
+      const r = getRoom(o.roomId);
+      optsHtml.push(`<option value="${escapeHtml(o.topic)}">${escapeHtml(o.name || o.topic)}${r ? ' (' + escapeHtml(r.name) + ')' : ''} [${escapeHtml(o.topic)}]</option>`);
+    });
+    const html = optsHtml.join('');
+    ['keShortTarget', 'keShortTarget2', 'keDoubleTarget', 'keLongTarget'].forEach((id) => {
+      const sel = document.getElementById(id);
+      const cur = sel.value;
+      sel.innerHTML = html;
+      sel.value = cur;
+    });
+
+    document.getElementById('inputsDatalist').innerHTML = Array.from(discoveredInputs)
+      .sort()
+      .map((x) => `<option value="${escapeHtml(x)}"></option>`)
+      .join('');
+    document.getElementById('outputsDatalist').innerHTML = (config.outputs || [])
+      .map((o) => `<option value="${escapeHtml(o.topic)}">${escapeHtml(o.name)}</option>`)
+      .join('');
+  }
+
+  // ============================================================================
+  // Вкладка 2: Свет и выходы
+  // ============================================================================
+
+  function renderOutputs() {
+    const tbody = document.getElementById('outputsTableBody');
+    tbody.innerHTML = '';
+    (config.outputs || []).forEach((o, idx) => {
+      const tr = document.createElement('tr');
+      const rOpts = ['<option value="">Не задано</option>'].concat(
+        (config.rooms || []).map((r) => `<option value="${r.id}" ${o.roomId === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)
+      ).join('');
+      const tOpts = Object.keys(LOAD_TYPES).map((k) => `<option value="${k}" ${o.loadType === k ? 'selected' : ''}>${LOAD_TYPES[k]}</option>`).join('');
+      tr.innerHTML = `
+        <td><input class="f-topic" value="${escapeHtml(o.topic)}" /></td>
+        <td><input class="f-name" value="${escapeHtml(o.name || '')}" /></td>
+        <td><select class="f-room">${rOpts}</select></td>
+        <td><select class="f-type">${tOpts}</select></td>
+        <td><button class="btn btn-sm btn-outline btn-blink">Моргнуть</button></td>
+        <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
+      `;
+      tr.querySelector('.f-topic').onchange = (e) => { o.topic = e.target.value.trim(); scheduleApply(); populateSelects(); };
+      tr.querySelector('.f-name').onchange = (e) => { o.name = e.target.value.trim(); scheduleApply(); renderFrames(); populateSelects(); };
+      tr.querySelector('.f-room').onchange = (e) => { o.roomId = e.target.value; scheduleApply(); };
+      tr.querySelector('.f-type').onchange = (e) => { o.loadType = e.target.value; scheduleApply(); };
+      tr.querySelector('.btn-blink').onclick = () => blinkOutput(o.topic);
+      tr.querySelector('.btn-del').onclick = () => { config.outputs.splice(idx, 1); scheduleApply(); renderAll(); };
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function blinkOutput(topic) {
+    if (!topic || !topic.includes('/')) return;
+    const nxt = toggleTracker[topic] ? '0' : '1';
+    toggleTracker[topic] = nxt === '1';
+    const resp = await fetch('/api/control/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic, value: nxt }),
+    });
+    const data = await resp.json();
+    if (!data.ok) alert('Подключитесь к WB или включите Демо-стенд.');
+  }
+
+  // ============================================================================
+  // Вкладка 3: Сцены ("Кино", "Тёмная комната", "Ушёл из дома")
+  // ============================================================================
+
+  const STEP_TYPES = {
+    output_on: 'Включить выход',
+    output_off: 'Выключить выход',
+    dimmer_set: 'Яркость диммера (%)',
+    curtain_open: 'Открыть штору',
+    curtain_close: 'Закрыть штору',
+    curtain_stop: 'Остановить штору',
+    room_off: 'Выключить всё в комнате',
+    home_off: 'Выключить всё на объекте',
+    night_on: 'Включить ночной режим',
+    night_off: 'Включить дневной режим',
+    night_auto: 'Ночной режим: Авто',
+  };
+
+  function renderScenes() {
+    const nm = config.nightMode || { start: '23:00', end: '07:00' };
+    document.getElementById('nmStart').value = nm.start || '23:00';
+    document.getElementById('nmEnd').value = nm.end || '07:00';
+
+    const box = document.getElementById('scenesContainer');
+    box.innerHTML = '';
+    const scenes = config.scenes || [];
+    if (!scenes.length) {
+      box.innerHTML = '<div class="empty-state">Сцен пока нет. Нажмите "+ Добавить сцену".</div>';
+      return;
+    }
+
+    scenes.forEach((sc, sIdx) => {
+      const card = document.createElement('div');
+      card.className = 'frame-card';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'frame-header';
+      hdr.innerHTML = `
+        <input class="frame-title-input sc-name" value="${escapeHtml(sc.name || '')}" />
+        <div class="workspace-actions">
+          <button class="btn btn-sm btn-ok btn-run-sc">Запустить сейчас</button>
+          <button class="btn btn-sm btn-outline btn-add-step">+ Добавить шаг</button>
+          <button class="btn btn-sm btn-danger-outline btn-del-sc">Удалить сцену</button>
+        </div>
+      `;
+      hdr.querySelector('.sc-name').onchange = (e) => { sc.name = e.target.value.trim() || 'Сцена'; scheduleApply(); populateSelects(); };
+      hdr.querySelector('.btn-run-sc').onclick = async () => {
+        await fetch('/api/scene/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sc.id }) });
+      };
+      hdr.querySelector('.btn-add-step').onclick = () => {
+        sc.steps = sc.steps || [];
+        sc.steps.push({ type: 'output_off', target: '', value: '0' });
+        scheduleApply();
+        renderScenes();
+      };
+      hdr.querySelector('.btn-del-sc').onclick = () => {
+        if (!confirm(`Удалить сцену "${sc.name}"?`)) return;
+        config.scenes.splice(sIdx, 1);
+        scheduleApply();
+        renderScenes();
+        populateSelects();
+      };
+      card.appendChild(hdr);
+
+      const tbl = document.createElement('table');
+      tbl.className = 'data-table';
+      tbl.innerHTML = '<thead><tr><th>Действие</th><th>Цель (выход / штора / комната)</th><th>Значение</th><th></th></tr></thead><tbody></tbody>';
+      const tbody = tbl.querySelector('tbody');
+
+      (sc.steps || []).forEach((st, stIdx) => {
+        const tr = document.createElement('tr');
+        const typeOpts = Object.keys(STEP_TYPES).map((k) => `<option value="${k}" ${st.type === k ? 'selected' : ''}>${STEP_TYPES[k]}</option>`).join('');
+
+        let tgtOpts = '<option value="">-- не требуется --</option>';
+        if (st.type === 'room_off') {
+          tgtOpts = (config.rooms || []).map((r) => `<option value="${r.id}" ${st.target === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
+        } else if (st.type.startsWith('curtain_')) {
+          tgtOpts = (config.curtains || []).map((c) => `<option value="${c.id}" ${st.target === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+        } else if (['output_on', 'output_off', 'dimmer_set'].includes(st.type)) {
+          tgtOpts = '<option value="">-- выберите выход --</option>' + (config.outputs || []).map((o) => `<option value="${escapeHtml(o.topic)}" ${st.target === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)} [${escapeHtml(o.topic)}]</option>`).join('');
+        }
+
+        tr.innerHTML = `
+          <td><select class="st-type">${typeOpts}</select></td>
+          <td><select class="st-tgt">${tgtOpts}</select></td>
+          <td><input class="st-val" value="${escapeHtml(st.value || '')}" placeholder="напр. 15" style="width:90px;" /></td>
+          <td><button class="btn btn-sm btn-danger-outline btn-del-st">X</button></td>
+        `;
+        tr.querySelector('.st-type').onchange = (e) => { st.type = e.target.value; st.target = ''; scheduleApply(); renderScenes(); };
+        tr.querySelector('.st-tgt').onchange = (e) => { st.target = e.target.value; scheduleApply(); };
+        tr.querySelector('.st-val').onchange = (e) => { st.value = e.target.value.trim(); scheduleApply(); };
+        tr.querySelector('.btn-del-st').onclick = () => { sc.steps.splice(stIdx, 1); scheduleApply(); renderScenes(); };
+        tbody.appendChild(tr);
+      });
+
+      card.appendChild(tbl);
+      box.appendChild(card);
+    });
+  }
+
+  // ============================================================================
+  // Вкладка 4: Сценарии по движению и присутствию
+  // ============================================================================
+
+  function renderMotion() {
+    const tbody = document.getElementById('motionTableBody');
+    tbody.innerHTML = '';
+    (config.motionRules || []).forEach((m, idx) => {
+      const rt = (runtimeState.motion || {})[m.id] || {};
+      const tr = document.createElement('tr');
+      const outOpts = '<option value="">-- выберите --</option>' + (config.outputs || []).map((o) => `<option value="${escapeHtml(o.topic)}" ${m.targetTopic === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)}</option>`).join('');
+      const stText = rt.active ? `<span style="color:#1a7f37;font-weight:700;">Активно (${escapeHtml(rt.lastTrigger)})</span>` : 'Ожидание';
+
+      tr.innerHTML = `
+        <td><input class="m-name" value="${escapeHtml(m.name || '')}" /></td>
+        <td><input class="m-sens" value="${escapeHtml(m.sensorTopic || '')}" placeholder="wb-msw-v4_10/Max Motion" /></td>
+        <td><input class="m-thr" type="number" value="${Number(m.threshold || 1)}" style="width:62px;" /></td>
+        <td><select class="m-tgt">${outOpts}</select></td>
+        <td><input class="m-day" type="number" value="${Number(m.dayLevel || 100)}" style="width:60px;" /></td>
+        <td><input class="m-night" type="number" value="${Number(m.nightLevel || 20)}" style="width:60px;" /></td>
+        <td><input class="m-sec" type="number" value="${Number(m.timeoutSec || 60)}" style="width:66px;" /></td>
+        <td style="font-size:11px;white-space:nowrap;">
+          <label><input type="checkbox" class="m-dim" ${m.isDimmer ? 'checked' : ''} /> Диммер</label><br/>
+          <label><input type="checkbox" class="m-onlyn" ${m.onlyNight ? 'checked' : ''} /> Только ночью</label><br/>
+          <label><input type="checkbox" class="m-man" ${m.respectManual !== false ? 'checked' : ''} /> Ручной приоритет</label>
+        </td>
+        <td>${stText}</td>
+        <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
+      `;
+      tr.querySelector('.m-name').onchange = (e) => { m.name = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.m-sens').onchange = (e) => { m.sensorTopic = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.m-thr').onchange = (e) => { m.threshold = Number(e.target.value || 1); scheduleApply(); };
+      tr.querySelector('.m-tgt').onchange = (e) => { m.targetTopic = e.target.value; scheduleApply(); };
+      tr.querySelector('.m-day').onchange = (e) => { m.dayLevel = Number(e.target.value || 100); scheduleApply(); };
+      tr.querySelector('.m-night').onchange = (e) => { m.nightLevel = Number(e.target.value || 20); scheduleApply(); };
+      tr.querySelector('.m-sec').onchange = (e) => { m.timeoutSec = Number(e.target.value || 60); scheduleApply(); };
+      tr.querySelector('.m-dim').onchange = (e) => { m.isDimmer = e.target.checked; scheduleApply(); };
+      tr.querySelector('.m-onlyn').onchange = (e) => { m.onlyNight = e.target.checked; scheduleApply(); };
+      tr.querySelector('.m-man').onchange = (e) => { m.respectManual = e.target.checked; scheduleApply(); };
+      tr.querySelector('.btn-del').onclick = () => { config.motionRules.splice(idx, 1); scheduleApply(); renderMotion(); };
+      tbody.appendChild(tr);
+    });
+  }
+
+  // ============================================================================
+  // Вкладка 5: Шторы
+  // ============================================================================
+
+  function renderCurtains() {
+    const tbody = document.getElementById('curtainsTableBody');
+    tbody.innerHTML = '';
+    (config.curtains || []).forEach((c, idx) => {
+      const tr = document.createElement('tr');
+      const rOpts = ['<option value="">Не задано</option>'].concat(
+        (config.rooms || []).map((r) => `<option value="${r.id}" ${c.roomId === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)
+      ).join('');
+      const rt = (runtimeState.curtains || {})[c.id] || { state: 'stopped', position: 0 };
+      tr.innerHTML = `
+        <td><input class="c-name" value="${escapeHtml(c.name || '')}" /></td>
+        <td><select class="c-room">${rOpts}</select></td>
+        <td><input class="c-open" value="${escapeHtml(c.openTopic || '')}" list="outputsDatalist" /></td>
+        <td><input class="c-close" value="${escapeHtml(c.closeTopic || '')}" list="outputsDatalist" /></td>
+        <td><input class="c-sec" type="number" value="${Number(c.travelSec || 18)}" style="width:70px;" /></td>
+        <td>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <button class="btn btn-sm btn-outline btn-c-open">Откр</button>
+            <button class="btn btn-sm btn-outline btn-c-stop">Стоп</button>
+            <button class="btn btn-sm btn-outline btn-c-close">Закр</button>
+            <span class="muted">${rt.position}%</span>
+          </div>
+        </td>
+        <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
+      `;
+      tr.querySelector('.c-name').onchange = (e) => { c.name = e.target.value.trim(); scheduleApply(); populateSelects(); };
+      tr.querySelector('.c-room').onchange = (e) => { c.roomId = e.target.value; scheduleApply(); };
+      tr.querySelector('.c-open').onchange = (e) => { c.openTopic = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.c-close').onchange = (e) => { c.closeTopic = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.c-sec').onchange = (e) => { c.travelSec = Number(e.target.value || 18); scheduleApply(); };
+      tr.querySelector('.btn-c-open').onclick = () => sendCurtainCmd(c.id, 'open');
+      tr.querySelector('.btn-c-stop').onclick = () => sendCurtainCmd(c.id, 'stop');
+      tr.querySelector('.btn-c-close').onclick = () => sendCurtainCmd(c.id, 'close');
+      tr.querySelector('.btn-del').onclick = () => { config.curtains.splice(idx, 1); scheduleApply(); renderCurtains(); populateSelects(); };
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function sendCurtainCmd(id, cmd) {
+    await fetch('/api/curtain/cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, cmd }),
+    });
+  }
+
+  // ============================================================================
+  // Вкладка 4: Тёплый пол
+  // ============================================================================
+
+  function renderHeating() {
+    const tbody = document.getElementById('heatingTableBody');
+    tbody.innerHTML = '';
+    (config.heating || []).forEach((h, idx) => {
+      const tr = document.createElement('tr');
+      const rt = (runtimeState.heating || {})[h.id] || {};
+      const statusText = rt.sensorError
+        ? '<span style="color:#cf222e;font-weight:700;">Ошибка датчика</span>'
+        : rt.overheat
+        ? '<span style="color:#b35900;font-weight:700;">Перегрев (выкл)</span>'
+        : rt.currentTemp != null
+        ? `${rt.currentTemp.toFixed(1)} C (${rt.isHeating ? 'Греет' : 'Ждёт'})`
+        : 'Нет данных';
+
+      tr.innerHTML = `
+        <td><input class="h-name" value="${escapeHtml(h.name || '')}" /></td>
+        <td><input class="h-sens" value="${escapeHtml(h.sensorTopic || '')}" /></td>
+        <td><input class="h-rel" value="${escapeHtml(h.relayTopic || '')}" list="outputsDatalist" /></td>
+        <td><input class="h-tgt" type="number" step="0.5" value="${Number(h.targetTemp || 24)}" style="width:70px;" /></td>
+        <td><input class="h-hyst" type="number" step="0.1" value="${Number(h.hysteresis || 0.5)}" style="width:65px;" /></td>
+        <td><input class="h-max" type="number" step="0.5" value="${Number(h.maxTemp || 31)}" style="width:65px;" /></td>
+        <td>${statusText}</td>
+        <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
+      `;
+      tr.querySelector('.h-name').onchange = (e) => { h.name = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.h-sens').onchange = (e) => { h.sensorTopic = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.h-rel').onchange = (e) => { h.relayTopic = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.h-tgt').onchange = (e) => { h.targetTemp = Number(e.target.value || 24); scheduleApply(); };
+      tr.querySelector('.h-hyst').onchange = (e) => { h.hysteresis = Number(e.target.value || 0.5); scheduleApply(); };
+      tr.querySelector('.h-max').onchange = (e) => { h.maxTemp = Number(e.target.value || 31); scheduleApply(); };
+      tr.querySelector('.btn-del').onclick = () => { config.heating.splice(idx, 1); scheduleApply(); renderHeating(); };
+      tbody.appendChild(tr);
+    });
+  }
+
+  // ============================================================================
+  // Вкладка 5: Паспорт PDF
+  // ============================================================================
+
+  function renderPassport() {
+    const box = document.getElementById('passportContent');
+    const conflicts = [];
+    let html = `<div style="margin-bottom:14px;"><h2 style="margin:0 0 4px 0;">Паспорт объекта: ${escapeHtml(config.name)}</h2><div class="muted">Дата: ${new Date().toLocaleDateString('ru-RU')} | Помещений: ${(config.rooms || []).length}</div></div>`;
+
+    (config.rooms || []).forEach((room) => {
+      html += `<div class="passport-room"><h3>Помещение: ${escapeHtml(room.name)}</h3>`;
+      room.frames.forEach((frame) => {
+        html += `<div class="passport-frame-title">${escapeHtml(frame.title)} (${frame.rows}x${frame.cols})</div><div class="wall-frame">`;
+        frame.grid.forEach((row, r) => {
+          html += '<div class="wall-row">';
+          row.forEach((post, c) => {
+            html += `<div class="wall-post"><div class="post-header"><span>Р${r + 1}-П${c + 1}</span><span>${POST_TYPES.find((x) => x.value === post.type)?.label || ''}</span></div>`;
+            if (!post.keys.length) {
+              html += `<div class="post-non-switch">${POST_TYPES.find((x) => x.value === post.type)?.label || 'Пусто'}</div>`;
+            } else {
+              html += '<div class="post-keys">';
+              post.keys.forEach((key, ki) => {
+                const outInfo = getOutputInfo(key.shortTarget);
+                const title = key.label || (outInfo ? outInfo.name : '') || `Кл ${ki + 1}`;
+                if (hasConflict(key)) {
+                  conflicts.push({ room: room.name, frame: frame.title, pos: `Р${r + 1}-П${c + 1}-К${ki + 1}`, label: title, input: key.input, was: key.currentOutput, will: key.shortTarget });
+                }
+                html += `<div class="switch-key ${hasConflict(key) ? 'conflict' : key.input ? 'configured' : ''}"><div class="key-title">${escapeHtml(title)}</div><div style="font-size:10px;color:#334155;">${escapeHtml(ACTION_LABELS[key.shortAction] || '')}</div><div class="key-meta">Вх: ${escapeHtml(key.input || 'нет')}<br/>Вых: ${escapeHtml(key.shortTarget || 'нет')}</div></div>`;
+              });
+              html += '</div>';
+            }
+            html += '</div>';
+          });
+          html += '</div>';
+        });
+        html += '</div>';
+      });
+      html += '</div>';
+    });
+
+    if (conflicts.length) {
+      html += `<div class="passport-room"><h3>План исправления путаницы (Было / Станет)</h3><table class="data-table"><thead><tr><th>Помещение / Блок</th><th>Позиция</th><th>Вход</th><th>Было (ошибка)</th><th>Станет</th></tr></thead><tbody>${conflicts
+        .map((cf) => `<tr><td>${escapeHtml(cf.room)} / ${escapeHtml(cf.frame)}</td><td>${escapeHtml(cf.pos)}</td><td><code>${escapeHtml(cf.input)}</code></td><td style="color:#b35900;"><code>${escapeHtml(cf.was)}</code></td><td style="color:#1a7f37;font-weight:700;"><code>${escapeHtml(cf.will)}</code></td></tr>`)
+        .join('')}</tbody></table></div>`;
+    }
+    box.innerHTML = html;
+  }
+
+  // ============================================================================
+  // Вкладка 6: Контроллер, RPC и журнал
+  // ============================================================================
+
+  function renderSystem() {
+    document.getElementById('liveLogBox').textContent = (runtimeState.logs || []).slice().reverse().join('\n') || 'Событий пока нет.';
+    const box = document.getElementById('matrixChecklist');
+    const items = [];
+    (config.rooms || []).forEach((room) => {
+      room.frames.forEach((frame) => {
+        frame.grid.forEach((row, r) => {
+          row.forEach((post, c) => {
+            post.keys.forEach((key, ki) => {
+              if (hasConflict(key)) {
+                items.push({
+                  title: `Отвязать вход ${key.input}`,
+                  text: `${room.name}, ${frame.title} (Р${r + 1}-П${c + 1}-К${ki + 1}): сейчас дёргает ${key.currentOutput}, а должен ${key.shortTarget}.`,
+                });
+              }
+            });
+          });
+        });
+      });
+    });
+    box.innerHTML = items.length
+      ? items.map((it) => `<div class="check-item warn"><h4>${escapeHtml(it.title)}</h4><p>${escapeHtml(it.text)}</p></div>`).join('')
+      : '<div class="empty-state">Конфликтов не зафиксировано.</div>';
+  }
+
+  // ============================================================================
+  // Живой захват, SSE и Демо-стенд
+  // ============================================================================
+
+  function startCapture() {
+    if (!getSelectedKey()) return;
+    captureListening = true;
+    const b = document.getElementById('btnCaptureInput');
+    b.classList.add('listening');
+    b.textContent = 'Нажмите клавишу на стене...';
+  }
+
+  function stopCapture() {
+    captureListening = false;
+    const b = document.getElementById('btnCaptureInput');
+    if (b) { b.classList.remove('listening'); b.textContent = 'Поймать нажатие'; }
+  }
+
+  function handleLiveEvent(ev) {
+    document.getElementById('tickerText').textContent = `${new Date().toLocaleTimeString('ru-RU')} | ${ev.topic} = ${ev.value} (${ev.role})`;
+    if (ev.role === 'input') {
+      const base = ev.topic.replace(/\s+(Single|Double|Long|Shortlong)\s+Press\s+Counter$/i, '');
+      discoveredInputs.add(base);
+      if (captureListening && selectedKeyRef) {
+        const key = getSelectedKey();
+        if (key) {
+          key.input = base;
+          lastCaptureTime = Date.now();
+          lastCapturedKeyRef = { ...selectedKeyRef };
+          stopCapture();
+          scheduleApply();
+          renderFrames();
+          renderKeyEditor();
+        }
+      }
+    } else if (ev.role === 'output') {
+      if (lastCapturedKeyRef && Date.now() - lastCaptureTime < 1800) {
+        const prev = selectedKeyRef;
+        selectedKeyRef = lastCapturedKeyRef;
+        const key = getSelectedKey();
+        if (key) {
+          key.currentOutput = ev.topic;
+          scheduleApply();
+          renderFrames();
+          renderKeyEditor();
+        }
+        selectedKeyRef = prev;
+        lastCapturedKeyRef = null;
+      }
+    }
+  }
+
+  function initSse() {
+    const es = new EventSource('/api/events');
+    es.addEventListener('mqtt_status', (e) => {
+      const st = JSON.parse(e.data);
+      const badge = document.getElementById('mqttBadge');
+      badge.className = 'status-badge ' + (st.state === 'connected' ? 'status-ok' : st.state === 'connecting' ? 'status-warn' : st.state === 'error' ? 'status-err' : 'status-off');
+      badge.textContent = st.message || st.state;
+      if (st.state === 'connected') setTimeout(refreshDevicesFromWb, 1200);
+    });
+    es.addEventListener('wb_event', (e) => handleLiveEvent(JSON.parse(e.data)));
+    es.addEventListener('log', (e) => {
+      const d = JSON.parse(e.data);
+      runtimeState.logs.push(d.line);
+      if (runtimeState.logs.length > 80) runtimeState.logs.shift();
+      if (document.getElementById('tab-system').classList.contains('active')) renderSystem();
+    });
+  }
+
+  async function refreshDevicesFromWb() {
+    try {
+      const resp = await fetch('/api/devices');
+      const data = await resp.json();
+      let added = 0;
+      (data.devices || []).forEach((dev) => {
+        if (dev.id.startsWith('mc_')) return;
+        dev.controls.forEach((ctrl) => {
+          const topic = `${dev.id}/${ctrl.id}`;
+          if (ctrl.role === 'input') {
+            discoveredInputs.add(topic.replace(/\s+(Single|Double|Long|Shortlong)\s+Press\s+Counter$/i, ''));
+          } else if (ctrl.role === 'output' && !getOutputInfo(topic)) {
+            config.outputs.push({ topic, name: `${dev.title} ${ctrl.title}`, roomId: '', loadType: ctrl.type === 'range' ? 'dimmer' : 'light' });
+            added++;
+          }
+        });
+      });
+      if (added > 0) { scheduleApply(); renderAll(); }
+      else populateSelects();
+    } catch (_) {}
+  }
+
+  function renderDemoBar() {
+    document.getElementById('demoBar').classList.toggle('hidden', !demoMode);
+    if (!demoMode) return;
+    const btns = document.getElementById('demoButtons');
+    const items = [
+      { label: 'Нажать wb-mr6c_12/Input 1 (ошибка: дёргает K2)', topic: 'wb-mr6c_12/Input 1 Single Press Counter', errOut: 'wb-mr6c_12/K2' },
+      { label: 'Нажать wb-mr6c_12/Input 2 (дёргает K1)', topic: 'wb-mr6c_12/Input 2 Single Press Counter', errOut: 'wb-mr6c_12/K1' },
+      { label: 'Нажать wb-mcm8_20/Input 1', topic: 'wb-mcm8_20/Input 1 Single Press Counter', errOut: null },
+      { label: 'Нажать wb-mcm8_20/Input 2', topic: 'wb-mcm8_20/Input 2 Single Press Counter', errOut: null },
+      { label: 'Двойное wb-mcm8_20/Input 1', topic: 'wb-mcm8_20/Input 1 Double Press Counter', errOut: null },
+      { label: 'Движение в прихожей (MSW = 120)', topic: 'wb-msw-v4_10/Max Motion', val: '120', role: 'sensor' },
+      { label: 'Температура пола = 22.0 C', topic: 'wb-m1w2_15/External Sensor 1', val: '22.0', role: 'sensor' },
+      { label: 'Температура пола = 32.0 C (перегрев)', topic: 'wb-m1w2_15/External Sensor 1', val: '32.0', role: 'sensor' },
+    ];
+    btns.innerHTML = '';
+    items.forEach((it) => {
+      const b = document.createElement('button');
+      b.className = 'demo-btn';
+      b.textContent = it.label;
+      b.onclick = async () => {
+        await fetch('/api/demo/simulate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: it.topic, value: it.val || String(Date.now() % 1000), role: it.role || 'input' }),
+        });
+        if (it.errOut) {
+          setTimeout(() => {
+            fetch('/api/demo/simulate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ topic: it.errOut, value: '1', role: 'output' }),
+            });
+          }, 250);
+        }
+      };
+      btns.appendChild(b);
+    });
+  }
+
+  function renderAll() {
+    document.getElementById('projectNameInput').value = config.name || 'Мой объект';
+    document.getElementById('chkEngineEnabled').checked = config.engineEnabled !== false;
+    if (config.mqtt) {
+      document.getElementById('wbHost').value = config.mqtt.host || '127.0.0.1';
+      document.getElementById('wbPort').value = config.mqtt.port || 1883;
+    }
+    renderRooms();
+    renderFrames();
+    renderKeyEditor();
+    renderOutputs();
+    renderScenes();
+    renderMotion();
+    renderCurtains();
+    renderHeating();
+    populateSelects();
+    updateNightUi();
+  }
+
+  function updateNightUi() {
+    const nm = config.nightMode || {};
+    const sel = document.getElementById('selNightMode');
+    if (sel) sel.value = nm.manualOverride === true ? 'night' : nm.manualOverride === false ? 'day' : 'auto';
+    const badge = document.getElementById('nightBadge');
+    if (badge) {
+      badge.textContent = runtimeState.isNight ? 'Ночь' : 'День';
+      badge.className = 'status-badge ' + (runtimeState.isNight ? 'status-warn' : 'status-ok');
+    }
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        const t = btn.dataset.tab;
+        document.getElementById('tab-' + t).classList.add('active');
+        if (t === 'passport') renderPassport();
+        if (t === 'system') renderSystem();
+        if (t === 'scenes') renderScenes();
+        if (t === 'motion') renderMotion();
+        if (t === 'curtains') renderCurtains();
+        if (t === 'heating') renderHeating();
+      };
+    });
+
+    document.getElementById('selNightMode').onchange = async (e) => {
+      const res = await (await fetch('/api/night/set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: e.target.value }),
+      })).json();
+      runtimeState.isNight = Boolean(res.isNight);
+      config.nightMode = config.nightMode || {};
+      config.nightMode.manualOverride = e.target.value === 'night' ? true : e.target.value === 'day' ? false : null;
+      updateNightUi();
+    };
+    document.getElementById('nmStart').onchange = (e) => { config.nightMode = config.nightMode || {}; config.nightMode.start = e.target.value; scheduleApply(); };
+    document.getElementById('nmEnd').onchange = (e) => { config.nightMode = config.nightMode || {}; config.nightMode.end = e.target.value; scheduleApply(); };
+    document.getElementById('btnAddScene').onclick = () => {
+      const name = prompt('Название сцены (например: Кино, Вечер, Утро):');
+      if (!name || !name.trim()) return;
+      config.scenes = config.scenes || [];
+      config.scenes.push({ id: uid('scene'), name: name.trim(), roomId: selectedRoomId || '', steps: [] });
+      scheduleApply();
+      renderScenes();
+      populateSelects();
+    };
+    document.getElementById('btnAddMotion').onclick = () => {
+      config.motionRules = config.motionRules || [];
+      config.motionRules.push({
+        id: uid('mot'), name: 'Новое правило движения', roomId: selectedRoomId || '', enabled: true,
+        sensorTopic: 'wb-msw-v4_10/Max Motion', threshold: 60, targetTopic: '', isDimmer: true,
+        dayLevel: 100, nightLevel: 20, timeoutSec: 60, onlyNight: false, respectManual: true,
+      });
+      scheduleApply();
+      renderMotion();
+    };
+
+    document.getElementById('projectNameInput').onchange = (e) => { config.name = e.target.value.trim() || 'Мой объект'; scheduleApply(); };
+    document.getElementById('chkEngineEnabled').onchange = (e) => { config.engineEnabled = e.target.checked; scheduleApply(true); };
+    document.getElementById('btnApplyConfig').onclick = () => { scheduleApply(true); alert('Настройки сохранены и применены в движке контроллера.'); };
+
+    document.getElementById('btnConnect').onclick = async () => {
+      demoMode = false;
+      renderDemoBar();
+      await fetch('/api/mqtt/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          host: document.getElementById('wbHost').value.trim(),
+          port: Number(document.getElementById('wbPort').value || 1883),
+          username: document.getElementById('wbUser').value.trim(),
+          password: document.getElementById('wbPass').value,
+        }),
+      });
+    };
+
+    document.getElementById('btnDemoMode').onclick = async () => {
+      demoMode = !demoMode;
+      await fetch('/api/demo/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: demoMode }),
+      });
+      renderDemoBar();
+    };
+
+    document.getElementById('btnAddRoom').onclick = () => {
+      const name = prompt('Название помещения:');
+      if (!name || !name.trim()) return;
+      const r = { id: uid('room'), name: name.trim(), frames: [createFrame('Блок у входа', 1, 2)] };
+      config.rooms.push(r);
+      selectedRoomId = r.id;
+      selectedKeyRef = null;
+      scheduleApply();
+      renderAll();
+    };
+    document.getElementById('btnRenameRoom').onclick = () => {
+      const r = getRoom(selectedRoomId);
+      if (!r) return;
+      const n = prompt('Новое название:', r.name);
+      if (n && n.trim()) { r.name = n.trim(); scheduleApply(); renderAll(); }
+    };
+    document.getElementById('btnDeleteRoom').onclick = () => {
+      const r = getRoom(selectedRoomId);
+      if (!r || !confirm(`Удалить помещение "${r.name}"?`)) return;
+      config.rooms = config.rooms.filter((x) => x.id !== r.id);
+      selectedRoomId = config.rooms[0] ? config.rooms[0].id : null;
+      selectedKeyRef = null;
+      scheduleApply();
+      renderAll();
+    };
+    document.getElementById('btnAddFrame').onclick = () => {
+      const r = getRoom(selectedRoomId);
+      if (!r) return;
+      const t = prompt('Место установки блока (например: У входа):', 'Блок выключателей');
+      if (t) { r.frames.push(createFrame(t.trim(), 1, 3)); scheduleApply(); renderAll(); }
+    };
+
+    document.getElementById('btnCaptureInput').onclick = () => { if (captureListening) stopCapture(); else startCapture(); };
+    const bindKey = (id, prop) => {
+      const el = document.getElementById(id);
+      const fn = () => {
+        const k = getSelectedKey();
+        if (!k) return;
+        k[prop] = el.value;
+        updateKeyEditorVisibility(k);
+        scheduleApply();
+        renderFrames();
+      };
+      el.onchange = fn;
+      if (el.tagName === 'INPUT') el.oninput = fn;
+    };
+    bindKey('keLabel', 'label');
+    bindKey('keInput', 'input');
+    bindKey('keCurrentOutput', 'currentOutput');
+    bindKey('keShortAction', 'shortAction');
+    bindKey('keShortTarget', 'shortTarget');
+    bindKey('keShortTarget2', 'shortTarget2');
+    bindKey('keDoubleAction', 'doubleAction');
+    bindKey('keDoubleTarget', 'doubleTarget');
+    bindKey('keLongAction', 'longAction');
+    bindKey('keLongTarget', 'longTarget');
+    bindKey('keNote', 'note');
+
+    document.getElementById('btnTestShort').onclick = () => { const k = getSelectedKey(); if (k && k.shortTarget) blinkOutput(k.shortTarget); };
+    document.getElementById('btnClearKey').onclick = () => { const k = getSelectedKey(); if (k) { Object.assign(k, createKey(k.index)); scheduleApply(); renderFrames(); renderKeyEditor(); } };
+
+    document.getElementById('btnRefreshDevices').onclick = refreshDevicesFromWb;
+    document.getElementById('btnAddOutput').onclick = () => { config.outputs.push({ topic: 'wb-mr6c_12/K1', name: 'Новый свет', roomId: selectedRoomId || '', loadType: 'light' }); scheduleApply(); renderAll(); };
+    document.getElementById('btnAddCurtain').onclick = () => { config.curtains.push({ id: uid('curt'), name: 'Новая штора', roomId: selectedRoomId || '', openTopic: '', closeTopic: '', travelSec: 18 }); scheduleApply(); renderCurtains(); populateSelects(); };
+    document.getElementById('btnAddHeating').onclick = () => { config.heating.push({ id: uid('heat'), name: 'Новая зона пола', roomId: selectedRoomId || '', sensorTopic: '', relayTopic: '', enabled: true, targetTemp: 24, hysteresis: 0.5, maxTemp: 31 }); scheduleApply(); renderHeating(); };
+
+    document.getElementById('btnPrintPassport').onclick = () => window.print();
+    document.getElementById('btnExportJson').onclick = () => {
+      const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'wb_mycontrol_config.json';
+      a.click();
+    };
+    document.getElementById('inputImportJson').onchange = (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const parsed = JSON.parse(r.result);
+          if (parsed && Array.isArray(parsed.rooms)) {
+            config = parsed;
+            selectedRoomId = config.rooms[0] ? config.rooms[0].id : null;
+            selectedKeyRef = null;
+            scheduleApply(true);
+            renderAll();
+          }
+        } catch (err) { alert('Ошибка JSON: ' + err.message); }
+      };
+      r.readAsText(f);
+    };
+
+    document.getElementById('btnSendRpc').onclick = async () => {
+      const resp = await fetch('/api/rpc/modbus_write', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          port: document.getElementById('rpcPort').value.trim(),
+          baudRate: Number(document.getElementById('rpcBaud').value || 9600),
+          slaveId: Number(document.getElementById('rpcSlave').value || 1),
+          regAddr: Number(document.getElementById('rpcReg').value || 9),
+          value: Number(document.getElementById('rpcVal').value || 5),
+        }),
+      });
+      const res = await resp.json();
+      document.getElementById('rpcResult').textContent = res.ok
+        ? `Отправлено в WB RPC (HEX: ${res.hex}). Смотрите ответ в журнале справа.`
+        : `Не отправлено: ${res.error || 'ошибка'} (сформирован HEX: ${res.hex})`;
+    };
+  }
+
+  async function pollRuntimeState() {
+    try {
+      const resp = await fetch('/api/state');
+      runtimeState = await resp.json();
+      updateNightUi();
+      if (document.getElementById('tab-heating').classList.contains('active')) renderHeating();
+      if (document.getElementById('tab-curtains').classList.contains('active')) renderCurtains();
+      if (document.getElementById('tab-motion').classList.contains('active')) renderMotion();
+      if (document.getElementById('tab-system').classList.contains('active')) renderSystem();
+    } catch (_) {}
+  }
+
+  async function init() {
+    bindEvents();
+    initSse();
+    try {
+      const info = await (await fetch('/api/info')).json();
+      if (info.ips && info.ips.length) {
+        document.getElementById('wifiHint').textContent = `С телефона по Wi-Fi: http://${info.ips[0]}:${info.port}`;
+      }
+      demoMode = Boolean(info.demoMode);
+      renderDemoBar();
+    } catch (_) {}
+
+    try {
+      const res = await (await fetch('/api/config')).json();
+      if (res.config) config = res.config;
+    } catch (_) {}
+
+    selectedRoomId = config.rooms && config.rooms[0] ? config.rooms[0].id : null;
+    renderAll();
+    setInterval(pollRuntimeState, 3500);
+  }
+
+  init();
+})();
