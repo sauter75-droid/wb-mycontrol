@@ -230,6 +230,25 @@ body {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px; align-items: end;
 }
+.filter-bar {
+  display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 8px;
+  margin-bottom: 12px;
+}
+.filter-bar input, .filter-bar select {
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: #fff;
+}
+.dev-group-card {
+  border: 1px solid var(--border); border-radius: 8px; background: #fff; overflow: hidden;
+}
+.dev-group-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 8px; padding: 8px 12px; background: #f1f5f9; border-bottom: 1px solid var(--border);
+}
+.dev-group-id { font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: #334155; }
+.dev-group-alias {
+  padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px;
+  font-size: 13px; font-weight: 600; width: 280px; background: #fff;
+}
 
 .passport-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .passport-sheet { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }

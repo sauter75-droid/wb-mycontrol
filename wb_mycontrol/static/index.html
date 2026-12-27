@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.3.1</div>
+      <div class="brand">WB MyControl v1.4</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -38,7 +38,7 @@
   <!-- Навигация по встроенным модулям -->
   <nav class="tabs no-print">
     <button class="tab active" data-tab="frames">1. Выключатели</button>
-    <button class="tab" data-tab="outputs">2. Свет и выходы</button>
+    <button class="tab" data-tab="outputs">2. Устройства и каналы</button>
     <button class="tab" data-tab="scenes">3. Сцены</button>
     <button class="tab" data-tab="motion">4. Автоматика и датчики</button>
     <button class="tab" data-tab="curtains">5. Шторы</button>
@@ -205,35 +205,50 @@
       </div>
     </section>
 
-    <!-- ВКЛАДКА 2: СВЕТ И ВЫХОДЫ -->
+    <!-- ВКЛАДКА 2: УСТРОЙСТВА И КАНАЛЫ (ПО КАТЕГОРИЯМ, МОДУЛЯМ И ФИЛЬТРАМ) -->
     <section id="tab-outputs" class="tab-panel">
       <div class="panel-card">
         <div class="panel-header">
           <div>
-            <h2>Выходы контроллера (реле, диммеры, нагрузки)</h2>
-            <p class="muted">Проверяйте каналы кнопкой "Тест" и назначайте понятные названия и помещения.</p>
+            <h2>Устройства и каналы контроллера</h2>
+            <p class="muted">Все модули сгруппированы по типам и физическим устройствам. Ненужные каналы можно безопасно скрыть (железо в WB не удаляется).</p>
           </div>
           <div class="workspace-actions">
             <button id="btnResetClean" class="btn btn-danger-outline">Очистить всё (чистый лист)</button>
             <button id="btnRefreshDevices" class="btn btn-outline">Обновить с WB</button>
-            <button id="btnAddOutput" class="btn btn-primary">+ Добавить выход</button>
+            <button id="btnAddOutput" class="btn btn-primary">+ Добавить канал вручную</button>
           </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Канал WB</th>
-                <th>Название</th>
-                <th>Помещение</th>
-                <th>Тип</th>
-                <th>Проверка</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="outputsTableBody"></tbody>
-          </table>
+
+        <!-- Категории устройств -->
+        <div class="cat-tabs" id="devCatTabs">
+          <button class="cat-btn active" data-devcat="all">Все активные</button>
+          <button class="cat-btn" data-devcat="relay">Реле</button>
+          <button class="cat-btn" data-devcat="dimmer">Диммеры и ленты</button>
+          <button class="cat-btn" data-devcat="inputs">Входы и контроль автоматов (HVD / WD14 / MCM8)</button>
+          <button class="cat-btn" data-devcat="sensors">Датчики и климат</button>
+          <button class="cat-btn" data-devcat="hidden">Скрытые</button>
         </div>
+
+        <!-- Панель фильтров -->
+        <div class="filter-bar">
+          <input id="fltSearch" type="text" placeholder="Поиск по каналу или названию..." />
+          <select id="fltRoom"><option value="">Все помещения</option></select>
+          <select id="fltLoadType">
+            <option value="">Все типы</option>
+            <option value="light">Свет (реле)</option>
+            <option value="dimmer">Диммер / лента</option>
+            <option value="curtain">Штора / привод</option>
+            <option value="heating">Тёплый пол</option>
+            <option value="vent">Вентиляция / бризер</option>
+            <option value="breaker">Контроль автомата</option>
+            <option value="input">Вход кнопки</option>
+            <option value="sensor">Датчик</option>
+            <option value="other">Другое</option>
+          </select>
+        </div>
+
+        <div id="devicesGroupedContainer" class="frames-container"></div>
       </div>
       <datalist id="outputsDatalist"></datalist>
     </section>

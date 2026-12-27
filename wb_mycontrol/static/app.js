@@ -16,9 +16,13 @@
       .replace(/"/g, '&quot;');
   }
 
-  let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [], autoRules: [] };
+  let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, deviceAliases: {}, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [], autoRules: [] };
   let runtimeState = { isNight: false, curtains: {}, heating: {}, motion: {}, autoRules: {}, logs: [] };
   let activeAutoCategory = 'motion';
+  let activeDevCategory = 'all';
+  let devFilterSearch = '';
+  let devFilterRoom = '';
+  let devFilterType = '';
   let discoveredSensors = [];
   let discoveredInputs = new Set();
   let selectedRoomId = null;
@@ -43,9 +47,28 @@
     dimmer: 'Диммер / лента',
     curtain: 'Штора / привод',
     heating: 'Тёплый пол',
-    vent: 'Вентиляция',
+    vent: 'Вентиляция / бризер',
+    breaker: 'Контроль автомата',
+    input: 'Вход кнопки',
+    sensor: 'Датчик',
     other: 'Другое',
   };
+
+  // Определение категории физического модуля WB (реле / диммеры / входы и автоматы / датчики)
+  function detectDeviceCategory(topic, loadType) {
+    const low = String(topic || '').toLowerCase();
+    const dev = low.split('/')[0] || '';
+    if (loadType === 'breaker' || loadType === 'input' || dev.includes('mcm') || dev.includes('hvd') || dev.includes('wd14') || dev.includes('wbio-di') || low.includes('/input') || low.includes('_in') || low.includes('_dr')) {
+      return 'inputs';
+    }
+    if (loadType === 'dimmer' || dev.includes('wb-led') || dev.includes('mdm') || dev.includes('mao') || dev.includes('dali') || dev.includes('mrgbw')) {
+      return 'dimmer';
+    }
+    if (loadType === 'sensor' || loadType === 'vent' || dev.includes('msw') || dev.includes('m1w2') || dev.includes('mai') || dev.includes('mwac') || dev.includes('map') || dev.includes('opentherm') || dev.includes('w1')) {
+      return 'sensors';
+    }
+    return 'relay';
+  }
 
   const ACTION_LABELS = {
     toggle: 'Вкл/Выкл',
@@ -330,6 +353,8 @@
       optsHtml.push(`<option value="${escapeHtml(c.id)}">[Штора] ${escapeHtml(c.name)}</option>`);
     });
     (config.outputs || []).forEach((o) => {
+      if (o.hidden) return;
+      if (o.loadType === 'input' || o.loadType === 'sensor' || o.loadType === 'breaker') return;
       const r = getRoom(o.roomId);
       optsHtml.push(`<option value="${escapeHtml(o.topic)}">${escapeHtml(o.name || o.topic)}${r ? ' (' + escapeHtml(r.name) + ')' : ''} [${escapeHtml(o.topic)}]</option>`);
     });
@@ -351,33 +376,134 @@
   }
 
   // ============================================================================
-  // Вкладка 2: Свет и выходы
+  // Вкладка 2: Устройства и каналы (группировка по модулям, категории и фильтры)
   // ============================================================================
 
   function renderOutputs() {
-    const tbody = document.getElementById('outputsTableBody');
-    tbody.innerHTML = '';
-    (config.outputs || []).forEach((o, idx) => {
-      const tr = document.createElement('tr');
-      const rOpts = ['<option value="">Не задано</option>'].concat(
-        (config.rooms || []).map((r) => `<option value="${r.id}" ${o.roomId === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)
-      ).join('');
-      const tOpts = Object.keys(LOAD_TYPES).map((k) => `<option value="${k}" ${o.loadType === k ? 'selected' : ''}>${LOAD_TYPES[k]}</option>`).join('');
-      tr.innerHTML = `
-        <td><input class="f-topic" value="${escapeHtml(o.topic)}" /></td>
-        <td><input class="f-name" value="${escapeHtml(o.name || '')}" /></td>
-        <td><select class="f-room">${rOpts}</select></td>
-        <td><select class="f-type">${tOpts}</select></td>
-        <td><button class="btn btn-sm btn-outline btn-blink">Тест</button></td>
-        <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
+    const container = document.getElementById('devicesGroupedContainer');
+    if (!container) return;
+
+    // Обновляем выпадающий фильтр помещений
+    const fltRoomEl = document.getElementById('fltRoom');
+    if (fltRoomEl) {
+      const curR = fltRoomEl.value;
+      fltRoomEl.innerHTML = '<option value="">Все помещения</option><option value="__none__">Без помещения</option>' +
+        (config.rooms || []).map((r) => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('');
+      fltRoomEl.value = curR;
+    }
+
+    const q = (devFilterSearch || '').toLowerCase().trim();
+    const filtered = (config.outputs || []).filter((o) => {
+      const isHidden = Boolean(o.hidden);
+      if (activeDevCategory === 'hidden') {
+        if (!isHidden) return false;
+      } else {
+        if (isHidden) return false;
+        if (activeDevCategory !== 'all') {
+          const cat = detectDeviceCategory(o.topic, o.loadType);
+          if (cat !== activeDevCategory) return false;
+        }
+      }
+      if (devFilterRoom === '__none__' && o.roomId) return false;
+      if (devFilterRoom && devFilterRoom !== '__none__' && o.roomId !== devFilterRoom) return false;
+      if (devFilterType && o.loadType !== devFilterType) return false;
+      if (q) {
+        const devId = (o.topic || '').split('/')[0];
+        const alias = ((config.deviceAliases || {})[devId] || '').toLowerCase();
+        const hay = `${o.topic || ''} ${o.name || ''} ${alias}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    container.innerHTML = '';
+    if (!filtered.length) {
+      container.innerHTML = '<div class="empty-state">Нет каналов по выбранному фильтру. Нажмите "Обновить с WB" или выберите другую категорию.</div>';
+      return;
+    }
+
+    // Группировка по физическому модулю (часть топика до "/")
+    const groups = {};
+    filtered.forEach((o) => {
+      const devId = (o.topic || 'other').split('/')[0];
+      if (!groups[devId]) groups[devId] = [];
+      groups[devId].push(o);
+    });
+
+    config.deviceAliases = config.deviceAliases || {};
+    const catLabels = { relay: 'Реле', dimmer: 'Диммер / лента', inputs: 'Входы / автоматы', sensors: 'Датчики / климат' };
+
+    Object.keys(groups).sort().forEach((devId) => {
+      const list = groups[devId];
+      const cat = detectDeviceCategory(list[0].topic, list[0].loadType);
+      const card = document.createElement('div');
+      card.className = 'dev-group-card';
+
+      const head = document.createElement('div');
+      head.className = 'dev-group-head';
+      head.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="dev-group-id">${escapeHtml(devId)}</span>
+          <span class="mini-tag">${catLabels[cat] || 'Модуль'}</span>
+          <span class="muted">${list.length} кан.</span>
+          <input class="dev-group-alias" value="${escapeHtml(config.deviceAliases[devId] || '')}" placeholder="Название модуля (напр. Щит 1 эт: Автоматы HVD16)" />
+        </div>
+        <button class="btn btn-sm btn-outline btn-hide-group">${activeDevCategory === 'hidden' ? 'Показать весь модуль' : 'Скрыть весь модуль'}</button>
       `;
-      tr.querySelector('.f-topic').onchange = (e) => { o.topic = e.target.value.trim(); scheduleApply(); populateSelects(); };
-      tr.querySelector('.f-name').onchange = (e) => { o.name = e.target.value.trim(); scheduleApply(); renderFrames(); populateSelects(); };
-      tr.querySelector('.f-room').onchange = (e) => { o.roomId = e.target.value; scheduleApply(); };
-      tr.querySelector('.f-type').onchange = (e) => { o.loadType = e.target.value; scheduleApply(); };
-      tr.querySelector('.btn-blink').onclick = () => blinkOutput(o.topic);
-      tr.querySelector('.btn-del').onclick = () => { config.outputs.splice(idx, 1); scheduleApply(); renderAll(); };
-      tbody.appendChild(tr);
+      head.querySelector('.dev-group-alias').onchange = (e) => {
+        config.deviceAliases[devId] = e.target.value.trim();
+        scheduleApply();
+      };
+      head.querySelector('.btn-hide-group').onclick = () => {
+        const makeHidden = activeDevCategory !== 'hidden';
+        list.forEach((item) => { item.hidden = makeHidden; });
+        scheduleApply();
+        renderOutputs();
+        populateSelects();
+      };
+      card.appendChild(head);
+
+      const tblWrap = document.createElement('div');
+      tblWrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'data-table';
+      tbl.innerHTML = '<thead><tr><th>Канал WB</th><th>Название</th><th>Помещение</th><th>Тип</th><th>Проверка</th><th style="width:90px;">Видимость</th></tr></thead><tbody></tbody>';
+      const tbody = tbl.querySelector('tbody');
+
+      list.forEach((o) => {
+        const tr = document.createElement('tr');
+        const rOpts = ['<option value="">Не задано</option>'].concat(
+          (config.rooms || []).map((r) => `<option value="${r.id}" ${o.roomId === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)
+        ).join('');
+        const tOpts = Object.keys(LOAD_TYPES).map((k) => `<option value="${k}" ${o.loadType === k ? 'selected' : ''}>${LOAD_TYPES[k]}</option>`).join('');
+        const canTest = !['input', 'sensor', 'breaker'].includes(o.loadType);
+
+        tr.innerHTML = `
+          <td><input class="f-topic" value="${escapeHtml(o.topic)}" /></td>
+          <td><input class="f-name" value="${escapeHtml(o.name || '')}" placeholder="Понятное название" /></td>
+          <td><select class="f-room">${rOpts}</select></td>
+          <td><select class="f-type">${tOpts}</select></td>
+          <td>${canTest ? '<button class="btn btn-sm btn-outline btn-blink">Тест</button>' : '<span class="muted">только чтение</span>'}</td>
+          <td><button class="btn btn-sm btn-outline btn-toggle-hide">${o.hidden ? 'Показать' : 'Скрыть'}</button></td>
+        `;
+        tr.querySelector('.f-topic').onchange = (e) => { o.topic = e.target.value.trim(); scheduleApply(); populateSelects(); };
+        tr.querySelector('.f-name').onchange = (e) => { o.name = e.target.value.trim(); scheduleApply(); renderFrames(); populateSelects(); };
+        tr.querySelector('.f-room').onchange = (e) => { o.roomId = e.target.value; scheduleApply(); };
+        tr.querySelector('.f-type').onchange = (e) => { o.loadType = e.target.value; scheduleApply(); renderOutputs(); populateSelects(); };
+        const blinkBtn = tr.querySelector('.btn-blink');
+        if (blinkBtn) blinkBtn.onclick = () => blinkOutput(o.topic);
+        tr.querySelector('.btn-toggle-hide').onclick = () => {
+          o.hidden = !o.hidden;
+          scheduleApply();
+          renderOutputs();
+          populateSelects();
+        };
+        tbody.appendChild(tr);
+      });
+
+      tblWrap.appendChild(tbl);
+      card.appendChild(tblWrap);
+      container.appendChild(card);
     });
   }
 
@@ -1043,17 +1169,27 @@
       (data.devices || []).forEach((dev) => {
         if (dev.id.startsWith('mc_')) return;
         dev.controls.forEach((ctrl) => {
+          if (ctrl.role === 'system') return;
           const topic = `${dev.id}/${ctrl.id}`;
           if (ctrl.role === 'input') {
             const base = topic.replace(/\s+(Single|Double|Long|Shortlong)\s+Press\s+Counter$/i, '');
             discoveredInputs.add(base);
             if (!/Counter$/i.test(ctrl.id)) {
               freshSensors.push({ topic, label: `${dev.title}: ${ctrl.title}`, kind: detectSensorKind(topic, ctrl.type) });
+              if (!getOutputInfo(topic)) {
+                const isHvd = dev.id.toLowerCase().includes('hvd');
+                config.outputs.push({ topic, name: `${dev.title} ${ctrl.title}`, roomId: '', loadType: isHvd ? 'breaker' : 'input', hidden: false });
+                added++;
+              }
             }
           } else if (ctrl.role === 'sensor') {
             freshSensors.push({ topic, label: `${dev.title}: ${ctrl.title}`, kind: detectSensorKind(topic, ctrl.type) });
+            if (!getOutputInfo(topic)) {
+              config.outputs.push({ topic, name: `${dev.title} ${ctrl.title}`, roomId: '', loadType: 'sensor', hidden: false });
+              added++;
+            }
           } else if (ctrl.role === 'output' && !getOutputInfo(topic)) {
-            config.outputs.push({ topic, name: `${dev.title} ${ctrl.title}`, roomId: '', loadType: ctrl.type === 'range' ? 'dimmer' : 'light' });
+            config.outputs.push({ topic, name: `${dev.title} ${ctrl.title}`, roomId: '', loadType: ctrl.type === 'range' ? 'dimmer' : 'light', hidden: false });
             added++;
           }
         });
@@ -1314,6 +1450,18 @@
 
     document.getElementById('btnTestShort').onclick = () => { const k = getSelectedKey(); if (k && k.shortTarget) blinkOutput(k.shortTarget); };
     document.getElementById('btnClearKey').onclick = () => { const k = getSelectedKey(); if (k) { Object.assign(k, createKey(k.index)); scheduleApply(); renderFrames(); renderKeyEditor(); } };
+
+    document.querySelectorAll('#devCatTabs .cat-btn').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#devCatTabs .cat-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeDevCategory = btn.dataset.devcat;
+        renderOutputs();
+      };
+    });
+    document.getElementById('fltSearch').oninput = (e) => { devFilterSearch = e.target.value; renderOutputs(); };
+    document.getElementById('fltRoom').onchange = (e) => { devFilterRoom = e.target.value; renderOutputs(); };
+    document.getElementById('fltLoadType').onchange = (e) => { devFilterType = e.target.value; renderOutputs(); };
 
     document.getElementById('btnResetClean').onclick = async () => {
       if (!confirm('Очистить все комнаты, выходы и правила и загрузить только реальные устройства с этого контроллера WB?')) return;
