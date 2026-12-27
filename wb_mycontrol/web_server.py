@@ -13,7 +13,18 @@ from urllib.parse import urlparse
 
 from . import APP_ID, APP_TITLE, APP_VERSION
 from .engine import classify_control
-from .wb_tools import adopt_new_module_baud, create_full_backup, list_backups, replace_burned_module, restore_full_backup, start_fw_update_all
+from .wb_tools import (
+    adopt_new_module_baud,
+    create_full_backup,
+    delete_user_template,
+    list_backups,
+    list_serial_ports,
+    list_user_templates,
+    replace_burned_module,
+    restore_full_backup,
+    save_user_template,
+    start_fw_update_all,
+)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
@@ -147,6 +158,12 @@ def make_handler(engine, web_port):
 
             if path == "/api/tools/backups":
                 return self._send_json(200, list_backups(engine))
+
+            if path == "/api/tools/ports":
+                return self._send_json(200, {"ports": list_serial_ports()})
+
+            if path == "/api/tools/templates":
+                return self._send_json(200, list_user_templates())
 
             if path == "/api/devices":
                 out = []
@@ -286,6 +303,14 @@ def make_handler(engine, web_port):
             if path == "/api/tools/publish_rooms":
                 engine.publish_all_virtual_devices()
                 return self._send_json(200, {"ok": True})
+
+            if path == "/api/tools/template_save":
+                res = save_user_template(engine, body.get("filename", ""), body.get("content", ""))
+                return self._send_json(200, res)
+
+            if path == "/api/tools/template_delete":
+                res = delete_user_template(engine, body.get("filename", ""))
+                return self._send_json(200, res)
 
             return self._send_json(404, {"error": "Неизвестный метод API"})
 

@@ -20,6 +20,109 @@ import time
 
 WB_SERIAL_CONF = "/etc/wb-mqtt-serial.conf"
 WB_RULES_DIR = "/etc/wb-rules"
+WB_USER_TEMPLATES_DIR = "/etc/wb-mqtt-serial.conf.d/templates"
+WB_SYS_TEMPLATES_DIR = "/usr/share/wb-mqtt-serial/templates"
+
+
+def list_serial_ports():
+    """
+    Читает все реальные порты контроллера из /etc/wb-mqtt-serial.conf
+    (RS-485, модули расширения MOD1..MOD4, Modbus TCP и шлюзы WB-MGE).
+    """
+    ports = []
+    seen = set()
+
+    if os.path.isfile(WB_SERIAL_CONF):
+        try:
+            with open(WB_SERIAL_CONF, "r", encoding="utf-8") as f:
+                sconf = json.load(f)
+            for p in sconf.get("ports", []):
+                ptype = p.get("port_type", "serial")
+                baud = int(p.get("baud_rate") or 9600)
+                if ptype == "tcp":
+                    addr = p.get("address", "")
+                    port_num = p.get("port", 23)
+                    pid = f"tcp://{addr}:{port_num}"
+                    label = f"TCP/Шлюз {addr}:{port_num} ({len(p.get('devices', []))} устр.)"
+                else:
+                    pid = p.get("path", "")
+                    label = f"{pid} ({baud} бод, {len(p.get('devices', []))} устр.)"
+                if pid and pid not in seen:
+                    seen.add(pid)
+                    ports.append({"id": pid, "type": ptype, "baud": baud, "label": label})
+        except Exception:
+            pass
+
+    # Дополняем физическими /dev/ttyRS485* и /dev/ttyMOD*, если они есть в системе
+    if os.path.isdir("/dev"):
+        for fn in sorted(os.listdir("/dev")):
+            if fn.startswith(("ttyRS485", "ttyMOD")):
+                pid = f"/dev/{fn}"
+                if pid not in seen:
+                    seen.add(pid)
+                    ports.append({"id": pid, "type": "serial", "baud": 9600, "label": f"{pid} (не настроен в serial)"})
+
+    if not ports:
+        # Фолбэк для локального теста на Windows ПК
+        ports = [
+            {"id": "/dev/ttyRS485-1", "type": "serial", "baud": 9600, "label": "/dev/ttyRS485-1 (9600 бод)"},
+            {"id": "/dev/ttyRS485-2", "type": "serial", "baud": 115200, "label": "/dev/ttyRS485-2 (115200 бод)"},
+        ]
+    return ports
+
+
+def list_user_templates():
+    """Возвращает список пользовательских шаблонов из /etc/wb-mqtt-serial.conf.d/templates/."""
+    tdir = WB_USER_TEMPLATES_DIR if os.path.isdir("/etc") else os.path.join(os.getcwd(), "data", "templates")
+    os.makedirs(tdir, exist_ok=True)
+    items = []
+    for fn in sorted(os.listdir(tdir)):
+        if fn.endswith(".json"):
+            full = os.path.join(tdir, fn)
+            dev_type = ""
+            try:
+                with open(full, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                dev_type = d.get("device_type", "")
+            except Exception:
+                dev_type = "(ошибка JSON)"
+            items.append({"filename": fn, "deviceType": dev_type, "size": os.path.getsize(full)})
+    return {"dir": tdir, "items": items}
+
+
+def save_user_template(engine, filename, content):
+    """Сохраняет свой или доработанный JSON-шаблон устройства (не затирается при обновлениях WB)."""
+    tdir = WB_USER_TEMPLATES_DIR if os.path.isdir("/etc") else os.path.join(os.path.dirname(os.path.abspath(engine.config_path)), "templates")
+    os.makedirs(tdir, exist_ok=True)
+    safe = os.path.basename(filename or "").strip()
+    if not safe.endswith(".json"):
+        safe += ".json"
+    try:
+        parsed = json.loads(content)
+    except Exception as e:
+        return {"ok": False, "error": f"Неверный формат JSON: {e}"}
+
+    full = os.path.join(tdir, safe)
+    with open(full, "w", encoding="utf-8") as f:
+        json.dump(parsed, f, ensure_ascii=False, indent=2)
+
+    if os.path.isdir("/etc") and shutil.which("systemctl"):
+        subprocess.run(["systemctl", "restart", "wb-mqtt-serial"], check=False, timeout=20)
+    engine.add_log(f"Сохранён пользовательский шаблон: {safe} (тип: {parsed.get('device_type', 'не указан')})")
+    return {"ok": True, "filename": safe, "dir": tdir}
+
+
+def delete_user_template(engine, filename):
+    tdir = WB_USER_TEMPLATES_DIR if os.path.isdir("/etc") else os.path.join(os.path.dirname(os.path.abspath(engine.config_path)), "templates")
+    safe = os.path.basename(filename or "")
+    full = os.path.join(tdir, safe)
+    if os.path.isfile(full):
+        os.remove(full)
+        if os.path.isdir("/etc") and shutil.which("systemctl"):
+            subprocess.run(["systemctl", "restart", "wb-mqtt-serial"], check=False, timeout=20)
+        engine.add_log(f"Удалён пользовательский шаблон: {safe}")
+        return {"ok": True}
+    return {"ok": False, "error": "Файл шаблона не найден"}
 
 
 def get_backup_dir(config_path):
@@ -51,6 +154,9 @@ def create_full_backup(engine, label=""):
         if os.path.isdir(WB_RULES_DIR):
             tar.add(WB_RULES_DIR, arcname="wb-rules")
             included.append("wb-rules/")
+        if os.path.isdir(WB_USER_TEMPLATES_DIR):
+            tar.add(WB_USER_TEMPLATES_DIR, arcname="user-templates")
+            included.append("user-templates/")
 
     engine.add_log(f"Создан полный бэкап: {fname} ({', '.join(included)})")
     return {"ok": True, "filename": fname, "size": os.path.getsize(fpath), "included": included, "dir": bdir}

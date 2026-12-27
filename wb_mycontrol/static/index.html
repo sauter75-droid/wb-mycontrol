@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.3</div>
+      <div class="brand">WB MyControl v1.3.1</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -395,7 +395,7 @@
               </div>
             </div>
             <div class="rpc-grid">
-              <div class="field"><label>Порт RS-485</label><input id="adoptPort" type="text" value="/dev/ttyRS485-2" /></div>
+              <div class="field"><label>Порт / Шлюз (из WB)</label><select id="adoptPort"></select></div>
               <div class="field"><label>Текущая скорость</label><input id="adoptCurBaud" type="number" value="9600" /></div>
               <div class="field"><label>Адрес с наклейки</label><input id="adoptCurSlave" type="number" value="1" /></div>
               <div class="field">
@@ -457,23 +457,36 @@
             <div id="toolsResult" class="muted" style="margin-top:6px;"></div>
           </div>
 
-          <!-- 5. Прямая запись регистра Modbus (RPC) -->
+          <!-- 5. Свои шаблоны устройств (не затираются при обновлениях WB) -->
           <div class="panel-card">
             <div class="panel-header">
               <div>
-                <h2>5. Прямая запись регистра Modbus (MQTT RPC)</h2>
-                <p class="muted">Для ручной отвязки входа WB-MR от локального выхода: регистр = 8 + номер входа (вход 1 = регистр 9), значение 5 = только Modbus.</p>
+                <h2>5. Свои шаблоны устройств (wb-mqtt-serial)</h2>
+                <p class="muted">Хранятся в /etc/wb-mqtt-serial.conf.d/templates/ (не затираются при обновлении WB и автоматически попадают в бэкап). Загрузите свой или доработанный .json шаблон.</p>
               </div>
+              <label class="btn btn-primary">
+                + Загрузить .json шаблон
+                <input id="inputUploadTemplate" type="file" accept=".json" hidden />
+              </label>
             </div>
-            <div class="rpc-grid">
-              <div class="field"><label>Порт RS-485</label><input id="rpcPort" type="text" value="/dev/ttyRS485-2" /></div>
-              <div class="field"><label>Скорость</label><input id="rpcBaud" type="number" value="115200" /></div>
-              <div class="field"><label>Modbus адрес</label><input id="rpcSlave" type="number" value="12" /></div>
-              <div class="field"><label>Регистр</label><input id="rpcReg" type="number" value="9" /></div>
-              <div class="field"><label>Значение</label><input id="rpcVal" type="number" value="5" /></div>
-            </div>
-            <button id="btnSendRpc" class="btn btn-outline">Отправить запись регистра (0x06)</button>
-            <div id="rpcResult" class="muted" style="margin-top:6px;"></div>
+            <div id="templatesList" class="checklist-box"></div>
+          </div>
+
+          <!-- 6. Для продвинутых: ручная запись регистра -->
+          <div class="panel-card">
+            <details>
+              <summary style="cursor:pointer;font-weight:700;font-size:13px;">Для продвинутых: ручная запись одного регистра Modbus (MQTT RPC)</summary>
+              <p class="muted" style="margin:8px 0;">Инженерная отвёртка: позволяет записать любое число напрямую в регистр модуля без остановки шины (например, отвязать вход WB-MR от локального реле: регистр = 8 + номер входа, значение 5).</p>
+              <div class="rpc-grid">
+                <div class="field"><label>Порт / Шлюз</label><select id="rpcPort"></select></div>
+                <div class="field"><label>Скорость</label><input id="rpcBaud" type="number" value="115200" /></div>
+                <div class="field"><label>Modbus адрес</label><input id="rpcSlave" type="number" value="12" /></div>
+                <div class="field"><label>Регистр</label><input id="rpcReg" type="number" value="9" /></div>
+                <div class="field"><label>Значение</label><input id="rpcVal" type="number" value="5" /></div>
+              </div>
+              <button id="btnSendRpc" class="btn btn-outline">Отправить запись регистра (0x06)</button>
+              <div id="rpcResult" class="muted" style="margin-top:6px;"></div>
+            </details>
           </div>
         </div>
 

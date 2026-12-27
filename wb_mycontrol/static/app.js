@@ -866,6 +866,60 @@
       ? items.map((it) => `<div class="check-item warn"><h4>${escapeHtml(it.title)}</h4><p>${escapeHtml(it.text)}</p></div>`).join('')
       : '<div class="empty-state">Конфликтов не зафиксировано.</div>';
     loadBackupsList();
+    loadSerialPorts();
+    loadUserTemplates();
+  }
+
+  let cachedPorts = [];
+  async function loadSerialPorts() {
+    try {
+      const data = await (await fetch('api/tools/ports')).json();
+      cachedPorts = data.ports || [];
+      const html = cachedPorts.map((p) => `<option value="${escapeHtml(p.id)}" data-baud="${p.baud}">${escapeHtml(p.label)}</option>`).join('');
+      ['adoptPort', 'rpcPort'].forEach((id) => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        const cur = sel.value;
+        sel.innerHTML = html;
+        if (cur && cachedPorts.some((p) => p.id === cur)) sel.value = cur;
+      });
+    } catch (_) {}
+  }
+
+  async function loadUserTemplates() {
+    const box = document.getElementById('templatesList');
+    if (!box) return;
+    try {
+      const data = await (await fetch('api/tools/templates')).json();
+      const items = data.items || [];
+      if (!items.length) {
+        box.innerHTML = `<div class="empty-state">Своих шаблонов пока нет. Папка: ${escapeHtml(data.dir || '')}</div>`;
+        return;
+      }
+      box.innerHTML = items
+        .map(
+          (t) => `
+          <div class="check-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div>
+              <h4 style="margin:0;">${escapeHtml(t.filename)}</h4>
+              <p style="margin:2px 0 0 0;">Тип: ${escapeHtml(t.deviceType || 'не указан')} | ${(t.size / 1024).toFixed(1)} КБ</p>
+            </div>
+            <button class="btn btn-sm btn-danger-outline btn-del-tpl" data-fn="${escapeHtml(t.filename)}">Удалить</button>
+          </div>`
+        )
+        .join('');
+      box.querySelectorAll('.btn-del-tpl').forEach((btn) => {
+        btn.onclick = async () => {
+          if (!confirm(`Удалить пользовательский шаблон "${btn.dataset.fn}"?`)) return;
+          await fetch('api/tools/template_delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: btn.dataset.fn }),
+          });
+          loadUserTemplates();
+        };
+      });
+    } catch (_) {}
   }
 
   async function loadBackupsList() {
@@ -1302,6 +1356,35 @@
         } catch (err) { alert('Ошибка JSON: ' + err.message); }
       };
       r.readAsText(f);
+    };
+
+    document.getElementById('adoptPort').onchange = (e) => {
+      const p = cachedPorts.find((x) => x.id === e.target.value);
+      if (p && p.baud) document.getElementById('adoptTargetBaud').value = String(p.baud);
+    };
+    document.getElementById('rpcPort').onchange = (e) => {
+      const p = cachedPorts.find((x) => x.id === e.target.value);
+      if (p && p.baud) document.getElementById('rpcBaud').value = String(p.baud);
+    };
+    document.getElementById('inputUploadTemplate').onchange = (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = async () => {
+        const res = await (await fetch('api/tools/template_save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: f.name, content: r.result }),
+        })).json();
+        if (res.ok) {
+          loadUserTemplates();
+          alert(`Шаблон "${res.filename}" загружен и wb-mqtt-serial перезапущен.`);
+        } else {
+          alert('Ошибка загрузки шаблона: ' + (res.error || 'неизвестно'));
+        }
+      };
+      r.readAsText(f);
+      e.target.value = '';
     };
 
     document.getElementById('btnAdoptModule').onclick = async () => {
