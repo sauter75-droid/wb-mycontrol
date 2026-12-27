@@ -19,6 +19,7 @@
   let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, deviceAliases: {}, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [], autoRules: [] };
   let runtimeState = { isNight: false, curtains: {}, heating: {}, motion: {}, autoRules: {}, logs: [] };
   let activeAutoCategory = 'motion';
+  let activeSceneCategory = 'all';
   let activeDevCategory = 'all';
   let devFilterSearch = '';
   let devFilterRoom = '';
@@ -538,16 +539,199 @@
     night_auto: 'Ночной режим: Авто',
   };
 
+  // Библиотека из 15 готовых шаблонов сцен (пользователь выбирает шаблон и просто подставляет свои устройства)
+  const SCENE_TEMPLATES = [
+    {
+      tplId: 'cinema', cat: 'comfort', name: 'Кино',
+      desc: 'Выключает верхний свет, приглушает фоновую ленту до 15% и закрывает шторы.',
+      steps: [
+        { hint: 'Основной свет (люстра)', type: 'output_off', target: '', value: '0' },
+        { hint: 'Дополнительный свет (треки/споты)', type: 'output_off', target: '', value: '0' },
+        { hint: 'Фоновая подсветка (лента 15%)', type: 'dimmer_set', target: '', value: '15' },
+        { hint: 'Шторы окна', type: 'curtain_close', target: '', value: '' },
+      ],
+    },
+    {
+      tplId: 'dark_room', cat: 'comfort', name: 'Тёмная комната',
+      desc: 'Полностью гасит всё освещение в выбранном помещении и закрывает шторы.',
+      steps: [
+        { hint: 'Помещение (выключить весь свет)', type: 'room_off', target: '', value: '' },
+        { hint: 'Шторы помещения', type: 'curtain_close', target: '', value: '' },
+      ],
+    },
+    {
+      tplId: 'evening_relax', cat: 'comfort', name: 'Вечер / Релакс',
+      desc: 'Убирает яркий верхний свет, включает мягкие бра и подсветку на 30%.',
+      steps: [
+        { hint: 'Основной верхний свет', type: 'output_off', target: '', value: '0' },
+        { hint: 'Локальный свет (бра / торшер)', type: 'output_on', target: '', value: '1' },
+        { hint: 'Подсветка (лента 30%)', type: 'dimmer_set', target: '', value: '30' },
+      ],
+    },
+    {
+      tplId: 'guests', cat: 'comfort', name: 'Гости / Праздник',
+      desc: 'Включает парадное освещение, подсветку на 80% и приточную вентиляцию.',
+      steps: [
+        { hint: 'Основной свет зала', type: 'output_on', target: '', value: '1' },
+        { hint: 'Декоративная подсветка (80%)', type: 'dimmer_set', target: '', value: '80' },
+        { hint: 'Вентиляция / вытяжка', type: 'output_on', target: '', value: '1' },
+      ],
+    },
+    {
+      tplId: 'work_reading', cat: 'comfort', name: 'Работа / Чтение',
+      desc: 'Включает рабочий свет на 100%, открывает шторы и отключает лишний фон.',
+      steps: [
+        { hint: 'Рабочая зона / стол', type: 'output_on', target: '', value: '1' },
+        { hint: 'Диммер рабочей зоны (100%)', type: 'dimmer_set', target: '', value: '100' },
+        { hint: 'Шторы окна', type: 'curtain_open', target: '', value: '' },
+      ],
+    },
+    {
+      tplId: 'bath_spa', cat: 'comfort', name: 'Ванна / СПА',
+      desc: 'Приглушает подсветку в санузле до 25% и выключает верхний яркий свет.',
+      steps: [
+        { hint: 'Верхний свет санузла', type: 'output_off', target: '', value: '0' },
+        { hint: 'Подсветка зеркала / ниши (25%)', type: 'dimmer_set', target: '', value: '25' },
+        { hint: 'Вытяжной вентилятор', type: 'output_off', target: '', value: '0' },
+      ],
+    },
+    {
+      tplId: 'good_morning', cat: 'day', name: 'Доброе утро',
+      desc: 'Переводит дом в дневной режим, открывает шторы и мягко включает свет на 40%.',
+      steps: [
+        { hint: 'Перевести режим в День', type: 'night_off', target: '', value: '' },
+        { hint: 'Шторы спальни', type: 'curtain_open', target: '', value: '' },
+        { hint: 'Подсветка (40%)', type: 'dimmer_set', target: '', value: '40' },
+      ],
+    },
+    {
+      tplId: 'good_night', cat: 'day', name: 'Спокойной ночи',
+      desc: 'Включает ночной режим (тихая ночная яркость и эконом-температура), гасит весь свет и закрывает шторы.',
+      steps: [
+        { hint: 'Включить ночной режим', type: 'night_on', target: '', value: '' },
+        { hint: 'Весь свет на объекте', type: 'home_off', target: '', value: '' },
+        { hint: 'Шторы', type: 'curtain_close', target: '', value: '' },
+      ],
+    },
+    {
+      tplId: 'away', cat: 'day', name: 'Ушёл из дома',
+      desc: 'Каскадно отключает всё освещение на объекте, закрывает шторы и переводит режим в эконом.',
+      steps: [
+        { hint: 'Выключить весь свет на объекте', type: 'home_off', target: '', value: '' },
+        { hint: 'Шторы', type: 'curtain_close', target: '', value: '' },
+        { hint: 'Неприоритетные розетки / утюг', type: 'output_off', target: '', value: '0' },
+      ],
+    },
+    {
+      tplId: 'welcome_home', cat: 'day', name: 'Пришёл домой',
+      desc: 'Включает свет в прихожей и коридоре, переводит режим День/Ночь в Авто.',
+      steps: [
+        { hint: 'Режим День/Ночь: Авто', type: 'night_auto', target: '', value: '' },
+        { hint: 'Свет прихожей', type: 'output_on', target: '', value: '1' },
+        { hint: 'Свет коридора / гостиной', type: 'output_on', target: '', value: '1' },
+      ],
+    },
+    {
+      tplId: 'cleaning', cat: 'day', name: 'Уборка (всё на 100%)',
+      desc: 'Включает максимальное освещение и открывает все шторы для уборки.',
+      steps: [
+        { hint: 'Основной свет 1', type: 'output_on', target: '', value: '1' },
+        { hint: 'Основной свет 2', type: 'output_on', target: '', value: '1' },
+        { hint: 'Диммер / лента (100%)', type: 'dimmer_set', target: '', value: '100' },
+        { hint: 'Шторы', type: 'curtain_open', target: '', value: '' },
+      ],
+    },
+    {
+      tplId: 'hall_open', cat: 'commercial', name: 'Открытие зала / Смены',
+      desc: 'Включает свет ресепшн, большого зала, кассы, витрины и вентиляцию одной кнопкой.',
+      steps: [
+        { hint: 'Освещение ресепшн / входа', type: 'output_on', target: '', value: '1' },
+        { hint: 'Освещение большого зала', type: 'output_on', target: '', value: '1' },
+        { hint: 'Зона кассы / вывеска', type: 'output_on', target: '', value: '1' },
+        { hint: 'Подсветка витрин (100%)', type: 'dimmer_set', target: '', value: '100' },
+        { hint: 'Вентиляция зала', type: 'output_on', target: '', value: '1' },
+      ],
+    },
+    {
+      tplId: 'hall_close', cat: 'commercial', name: 'Закрытие смены / Всё выкл',
+      desc: 'Гасит весь свет по залам, выключает вывески и вентиляцию, оставляя дежурную подсветку.',
+      steps: [
+        { hint: 'Выключить весь свет на объекте', type: 'home_off', target: '', value: '' },
+        { hint: 'Выключить вентиляцию', type: 'output_off', target: '', value: '0' },
+        { hint: 'Дежурный свет (оставить включённым)', type: 'output_on', target: '', value: '1' },
+      ],
+    },
+    {
+      tplId: 'leak_alarm', cat: 'safety', name: 'Авария: Протечка',
+      desc: 'Перекрывает шаровой кран подачи воды и включает световое оповещение.',
+      steps: [
+        { hint: 'Кран перекрытия воды', type: 'output_on', target: '', value: '1' },
+        { hint: 'Световое оповещение / зуммер', type: 'output_on', target: '', value: '1' },
+      ],
+    },
+    {
+      tplId: 'turbo_vent', cat: 'safety', name: 'Проветривание / Турбо',
+      desc: 'Включает вытяжку и приточку на полную мощность (после готовки, душа или при высоком CO2).',
+      steps: [
+        { hint: 'Вытяжной вентилятор / ПВУ', type: 'output_on', target: '', value: '1' },
+        { hint: 'Уровень скорости (100%)', type: 'dimmer_set', target: '', value: '100' },
+      ],
+    },
+  ];
+
+  function renderSceneCatalog() {
+    const grid = document.getElementById('sceneCatalogGrid');
+    if (!grid) return;
+    const list = SCENE_TEMPLATES.filter((t) => activeSceneCategory === 'all' || t.cat === activeSceneCategory);
+    grid.innerHTML = '';
+
+    list.forEach((tpl) => {
+      const already = (config.scenes || []).some((s) => (s.name || '').trim().toLowerCase() === tpl.name.toLowerCase());
+      const card = document.createElement('div');
+      card.className = 'scene-tpl-card' + (already ? ' added' : '');
+      card.innerHTML = `
+        <div>
+          <div class="scene-tpl-title">${escapeHtml(tpl.name)}</div>
+          <div class="scene-tpl-desc">${escapeHtml(tpl.desc)}</div>
+        </div>
+        <div class="scene-tpl-foot">
+          <span class="muted">${tpl.steps.length} шага(ов)</span>
+          <button class="btn btn-sm ${already ? 'btn-ok' : 'btn-primary'} btn-use-tpl">
+            ${already ? 'Уже добавлена' : 'Подключить сцену'}
+          </button>
+        </div>
+      `;
+      card.querySelector('.btn-use-tpl').onclick = () => {
+        if (already) {
+          alert(`Сцена "${tpl.name}" уже есть в списке активных сцен ниже. Просто подставьте в неё ваши устройства.`);
+          return;
+        }
+        config.scenes = config.scenes || [];
+        config.scenes.push({
+          id: uid('scene'),
+          name: tpl.name,
+          roomId: selectedRoomId || '',
+          steps: tpl.steps.map((st) => ({ ...st })),
+        });
+        scheduleApply();
+        renderScenes();
+        populateSelects();
+      };
+      grid.appendChild(card);
+    });
+  }
+
   function renderScenes() {
     const nm = config.nightMode || { start: '23:00', end: '07:00' };
     document.getElementById('nmStart').value = nm.start || '23:00';
     document.getElementById('nmEnd').value = nm.end || '07:00';
+    renderSceneCatalog();
 
     const box = document.getElementById('scenesContainer');
     box.innerHTML = '';
     const scenes = config.scenes || [];
     if (!scenes.length) {
-      box.innerHTML = '<div class="empty-state">Сцен пока нет. Нажмите "+ Добавить сцену".</div>';
+      box.innerHTML = '<div class="empty-state">Выберите нужные шаблоны сцен из библиотеки выше, и они появятся здесь для подстановки ваших устройств.</div>';
       return;
     }
 
@@ -565,13 +749,13 @@
           <button class="btn btn-sm btn-danger-outline btn-del-sc">Удалить сцену</button>
         </div>
       `;
-      hdr.querySelector('.sc-name').onchange = (e) => { sc.name = e.target.value.trim() || 'Сцена'; scheduleApply(); populateSelects(); };
+      hdr.querySelector('.sc-name').onchange = (e) => { sc.name = e.target.value.trim() || 'Сцена'; scheduleApply(); populateSelects(); renderSceneCatalog(); };
       hdr.querySelector('.btn-run-sc').onclick = async () => {
         await fetch('api/scene/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sc.id }) });
       };
       hdr.querySelector('.btn-add-step').onclick = () => {
         sc.steps = sc.steps || [];
-        sc.steps.push({ type: 'output_off', target: '', value: '0' });
+        sc.steps.push({ hint: 'Новый шаг', type: 'output_off', target: '', value: '0' });
         scheduleApply();
         renderScenes();
       };
@@ -586,7 +770,7 @@
 
       const tbl = document.createElement('table');
       tbl.className = 'data-table';
-      tbl.innerHTML = '<thead><tr><th>Действие</th><th>Цель (выход / штора / комната)</th><th>Значение</th><th></th></tr></thead><tbody></tbody>';
+      tbl.innerHTML = '<thead><tr><th>Роль / Описание шага</th><th>Действие</th><th>Устройство / Помещение</th><th>Значение</th><th></th></tr></thead><tbody></tbody>';
       const tbody = tbl.querySelector('tbody');
 
       (sc.steps || []).forEach((st, stIdx) => {
@@ -595,19 +779,21 @@
 
         let tgtOpts = '<option value="">-- не требуется --</option>';
         if (st.type === 'room_off') {
-          tgtOpts = (config.rooms || []).map((r) => `<option value="${r.id}" ${st.target === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
+          tgtOpts = '<option value="">-- выберите помещение --</option>' + (config.rooms || []).map((r) => `<option value="${r.id}" ${st.target === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
         } else if (st.type.startsWith('curtain_')) {
-          tgtOpts = (config.curtains || []).map((c) => `<option value="${c.id}" ${st.target === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+          tgtOpts = '<option value="">-- выберите штору --</option>' + (config.curtains || []).map((c) => `<option value="${c.id}" ${st.target === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
         } else if (['output_on', 'output_off', 'dimmer_set'].includes(st.type)) {
-          tgtOpts = '<option value="">-- выберите выход --</option>' + (config.outputs || []).map((o) => `<option value="${escapeHtml(o.topic)}" ${st.target === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)} [${escapeHtml(o.topic)}]</option>`).join('');
+          tgtOpts = '<option value="">-- выберите выход --</option>' + (config.outputs || []).filter((o) => !o.hidden && !['input', 'sensor', 'breaker'].includes(o.loadType)).map((o) => `<option value="${escapeHtml(o.topic)}" ${st.target === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)} [${escapeHtml(o.topic)}]</option>`).join('');
         }
 
         tr.innerHTML = `
+          <td><input class="st-hint" value="${escapeHtml(st.hint || '')}" placeholder="Описание шага" /></td>
           <td><select class="st-type">${typeOpts}</select></td>
           <td><select class="st-tgt">${tgtOpts}</select></td>
-          <td><input class="st-val" value="${escapeHtml(st.value || '')}" placeholder="напр. 15" style="width:90px;" /></td>
+          <td><input class="st-val" value="${escapeHtml(st.value || '')}" placeholder="напр. 15" style="width:82px;" /></td>
           <td><button class="btn btn-sm btn-danger-outline btn-del-st">X</button></td>
         `;
+        tr.querySelector('.st-hint').onchange = (e) => { st.hint = e.target.value.trim(); scheduleApply(); };
         tr.querySelector('.st-type').onchange = (e) => { st.type = e.target.value; st.target = ''; scheduleApply(); renderScenes(); };
         tr.querySelector('.st-tgt').onchange = (e) => { st.target = e.target.value; scheduleApply(); };
         tr.querySelector('.st-val').onchange = (e) => { st.value = e.target.value.trim(); scheduleApply(); };
@@ -1324,6 +1510,15 @@
       renderScenes();
       populateSelects();
     };
+    document.querySelectorAll('#sceneCatTabs .cat-btn').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#sceneCatTabs .cat-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeSceneCategory = btn.dataset.scat;
+        renderSceneCatalog();
+      };
+    });
+
     document.querySelectorAll('#autoCatTabs .cat-btn').forEach((btn) => {
       btn.onclick = () => {
         document.querySelectorAll('#autoCatTabs .cat-btn').forEach((b) => b.classList.remove('active'));

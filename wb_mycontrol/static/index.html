@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.4</div>
+      <div class="brand">WB MyControl v1.5</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -257,20 +257,39 @@
       <datalist id="outputsDatalist"></datalist>
     </section>
 
-    <!-- ВКЛАДКА 3: СЦЕНЫ (КИНО, ТЁМНАЯ КОМНАТА, УШЁЛ ИЗ ДОМА) -->
+    <!-- ВКЛАДКА 3: СЦЕНЫ И КАТАЛОГ ГОТОВЫХ ШАБЛОНОВ -->
     <section id="tab-scenes" class="tab-panel">
-      <div class="panel-card">
+      <div class="panel-card" style="margin-bottom:14px;">
         <div class="panel-header">
           <div>
-            <h2>Сцены ("Кино", "Тёмная комната", "Ушёл из дома", "Ночь")</h2>
-            <p class="muted">Каждую сцену можно запустить из интерфейса, повесить на любую клавишу выключателя или вызвать через Алису / HomeKit (виртуальное устройство mc_system).</p>
+            <h2>Библиотека готовых сцен (нажмите на шаблон, чтобы добавить и подставить свои устройства)</h2>
+            <p class="muted">Готовые сценарии из практики Wiren Board и умного дома: выберите нужные, подставьте ваши реле, диммеры, шторы или помещения и сразу запускайте.</p>
           </div>
           <div class="workspace-actions">
             <label style="font-size:12px;display:flex;align-items:center;gap:4px;">
               Ночь с <input id="nmStart" type="time" value="23:00" style="padding:3px;" />
               до <input id="nmEnd" type="time" value="07:00" style="padding:3px;" />
             </label>
-            <button id="btnAddScene" class="btn btn-primary">+ Добавить сцену</button>
+            <button id="btnAddScene" class="btn btn-outline">+ Своя пустая сцена</button>
+          </div>
+        </div>
+
+        <div class="cat-tabs" id="sceneCatTabs">
+          <button class="cat-btn active" data-scat="all">Все шаблоны (15)</button>
+          <button class="cat-btn" data-scat="comfort">Свет и уют</button>
+          <button class="cat-btn" data-scat="day">Режимы дня и уход</button>
+          <button class="cat-btn" data-scat="commercial">Залы / Коммерция</button>
+          <button class="cat-btn" data-scat="safety">Безопасность и климат</button>
+        </div>
+
+        <div id="sceneCatalogGrid" class="scene-catalog-grid"></div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Активные сцены на этом объекте</h2>
+            <p class="muted">Все настроенные здесь сцены сохраняются на контроллере, доступны для привязки к клавишам выключателей и публикуются в MQTT (mc_system) для Алисы, HomeKit и SprutHub.</p>
           </div>
         </div>
         <div id="scenesContainer" class="frames-container"></div>

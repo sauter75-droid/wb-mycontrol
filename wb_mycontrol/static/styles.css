@@ -249,6 +249,20 @@ body {
   padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px;
   font-size: 13px; font-weight: 600; width: 280px; background: #fff;
 }
+.scene-catalog-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+  gap: 10px;
+}
+.scene-tpl-card {
+  border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+  background: #f8fafc; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+}
+.scene-tpl-card.added {
+  border-color: var(--ok); background: #f0fdf4;
+}
+.scene-tpl-title { font-weight: 700; font-size: 14px; color: var(--text); }
+.scene-tpl-desc { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.scene-tpl-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; }
 
 .passport-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .passport-sheet { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
