@@ -495,14 +495,25 @@ class AutomationEngine:
                 elif stype == "curtain_stop" and tgt:
                     self.control_curtain(tgt, "stop")
                 elif stype == "room_off" and tgt:
+                    excl = set(step.get("exclude") or [])
                     topics = [
                         o["topic"]
                         for o in self.config.get("outputs", [])
-                        if o.get("roomId") == tgt and o.get("loadType") in ("light", "dimmer")
+                        if o.get("roomId") == tgt
+                        and o.get("loadType") in ("light", "dimmer")
+                        and not o.get("hidden")
+                        and o["topic"] not in excl
                     ]
                     self._turn_off_cascade(topics)
                 elif stype == "home_off":
-                    topics = [o["topic"] for o in self.config.get("outputs", []) if o.get("loadType") in ("light", "dimmer")]
+                    excl = set(step.get("exclude") or [])
+                    topics = [
+                        o["topic"]
+                        for o in self.config.get("outputs", [])
+                        if o.get("loadType") in ("light", "dimmer")
+                        and not o.get("hidden")
+                        and o["topic"] not in excl
+                    ]
                     self._turn_off_cascade(topics)
                 elif stype == "night_on":
                     self.set_night_override("night")

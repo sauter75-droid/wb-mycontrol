@@ -614,6 +614,13 @@
       ],
     },
     {
+      tplId: 'master_off', cat: 'day', name: 'Мастер-выключатель (кроме исключений)',
+      desc: 'Каскадно выключает весь свет на объекте, кроме отмеченных вами исключений (дежурный свет, лестница, вывеска).',
+      steps: [
+        { hint: 'Весь свет на объекте (кроме отмеченных)', type: 'home_off', target: '', value: '', exclude: [] },
+      ],
+    },
+    {
       tplId: 'away', cat: 'day', name: 'Ушёл из дома',
       desc: 'Каскадно отключает всё освещение на объекте, закрывает шторы и переводит режим в эконом.',
       steps: [
@@ -786,17 +793,53 @@
           tgtOpts = '<option value="">-- выберите выход --</option>' + (config.outputs || []).filter((o) => !o.hidden && !['input', 'sensor', 'breaker'].includes(o.loadType)).map((o) => `<option value="${escapeHtml(o.topic)}" ${st.target === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)} [${escapeHtml(o.topic)}]</option>`).join('');
         }
 
+        const activeLights = (config.outputs || []).filter((o) => !o.hidden && (o.loadType === 'light' || o.loadType === 'dimmer'));
+        let exclHtml = '';
+        if (st.type === 'home_off' || st.type === 'room_off') {
+          const exclList = Array.isArray(st.exclude) ? st.exclude : [];
+          const cand = st.type === 'room_off' && st.target ? activeLights.filter((o) => o.roomId === st.target) : activeLights;
+          exclHtml = `
+            <details style="margin-top:6px;">
+              <summary style="cursor:pointer;font-size:11px;color:#1f6feb;font-weight:600;">Исключения (не выключать): выбрано ${exclList.length}</summary>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding:6px;background:#f8fafc;border:1px solid #d8dee6;border-radius:6px;max-height:140px;overflow:auto;">
+                ${
+                  cand.length
+                    ? cand
+                        .map(
+                          (o) => `<label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
+                            <input type="checkbox" class="st-excl-cb" value="${escapeHtml(o.topic)}" ${exclList.includes(o.topic) ? 'checked' : ''} />
+                            ${escapeHtml(o.name || o.topic)}
+                          </label>`
+                        )
+                        .join('')
+                    : '<span class="muted">Сначала добавьте выходы во вкладке 2</span>'
+                }
+              </div>
+            </details>`;
+        }
+
         tr.innerHTML = `
           <td><input class="st-hint" value="${escapeHtml(st.hint || '')}" placeholder="Описание шага" /></td>
           <td><select class="st-type">${typeOpts}</select></td>
-          <td><select class="st-tgt">${tgtOpts}</select></td>
+          <td><select class="st-tgt">${tgtOpts}</select>${exclHtml}</td>
           <td><input class="st-val" value="${escapeHtml(st.value || '')}" placeholder="напр. 15" style="width:82px;" /></td>
           <td><button class="btn btn-sm btn-danger-outline btn-del-st">X</button></td>
         `;
         tr.querySelector('.st-hint').onchange = (e) => { st.hint = e.target.value.trim(); scheduleApply(); };
-        tr.querySelector('.st-type').onchange = (e) => { st.type = e.target.value; st.target = ''; scheduleApply(); renderScenes(); };
-        tr.querySelector('.st-tgt').onchange = (e) => { st.target = e.target.value; scheduleApply(); };
+        tr.querySelector('.st-type').onchange = (e) => { st.type = e.target.value; st.target = ''; st.exclude = []; scheduleApply(); renderScenes(); };
+        tr.querySelector('.st-tgt').onchange = (e) => { st.target = e.target.value; scheduleApply(); if (st.type === 'room_off') renderScenes(); };
         tr.querySelector('.st-val').onchange = (e) => { st.value = e.target.value.trim(); scheduleApply(); };
+        tr.querySelectorAll('.st-excl-cb').forEach((cb) => {
+          cb.onchange = () => {
+            const set = new Set(Array.isArray(st.exclude) ? st.exclude : []);
+            if (cb.checked) set.add(cb.value);
+            else set.delete(cb.value);
+            st.exclude = Array.from(set);
+            scheduleApply();
+            const sum = tr.querySelector('summary');
+            if (sum) sum.textContent = `Исключения (не выключать): выбрано ${st.exclude.length}`;
+          };
+        });
         tr.querySelector('.btn-del-st').onclick = () => { sc.steps.splice(stIdx, 1); scheduleApply(); renderScenes(); };
         tbody.appendChild(tr);
       });
