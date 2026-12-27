@@ -80,7 +80,7 @@ body {
 
 .btn {
   padding: 6px 12px; border-radius: 6px; border: 1px solid transparent;
-  cursor: pointer; font-size: 13px; font-weight: 600;
+  cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap;
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
 }
 .btn-sm { padding: 4px 9px; font-size: 12px; }
@@ -116,11 +116,11 @@ body {
 .ticker-text { font-family: Consolas, monospace; color: #0f172a; }
 .wifi-hint { margin-left: auto; color: var(--muted); }
 
-.main-wrap { padding: 14px 16px; }
+.main-wrap { padding: 14px 16px; max-width: 1520px; margin: 0 auto; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
-.layout-frames { display: grid; grid-template-columns: 210px 1fr 330px; gap: 14px; align-items: start; }
+.layout-frames { display: grid; grid-template-columns: 225px 1fr 340px; gap: 16px; align-items: start; }
 .rooms-sidebar, .key-editor, .panel-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px;
 }
@@ -154,16 +154,17 @@ body {
 
 .wall-frame {
   background: #dde3ec; border: 2px solid #9aa7b8; border-radius: 10px;
-  padding: 10px; display: flex; flex-direction: column; gap: 10px; overflow-x: auto;
+  padding: 10px; display: inline-flex; flex-direction: column; gap: 10px;
+  max-width: 100%; overflow-x: auto;
 }
 .wall-row { display: flex; gap: 10px; }
 .wall-post {
-  flex: 1; min-width: 128px; background: #f8fafc; border: 1px solid #94a3b8;
+  flex: 0 0 158px; width: 158px; background: #f8fafc; border: 1px solid #94a3b8;
   border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 6px;
 }
-.post-header { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
-.post-type-select { font-size: 11px; padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
-.post-keys { display: flex; gap: 4px; min-height: 90px; }
+.post-header { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); gap: 4px; }
+.post-type-select { font-size: 11px; padding: 2px 3px; border: 1px solid var(--border); border-radius: 4px; background: #fff; max-width: 96px; }
+.post-keys { display: flex; gap: 4px; height: 112px; }
 .switch-key {
   flex: 1; background: #fff; border: 2px solid #cbd5e1; border-radius: 6px;
   padding: 6px 4px; cursor: pointer; display: flex; flex-direction: column;
@@ -182,7 +183,7 @@ body {
 .post-non-switch {
   flex: 1; display: flex; align-items: center; justify-content: center;
   background: #edf1f7; border: 1px dashed #94a3b8; border-radius: 6px;
-  color: var(--muted); font-size: 12px; font-weight: 600; min-height: 90px;
+  color: var(--muted); font-size: 12px; font-weight: 600; height: 112px;
 }
 
 .key-pos-badge { font-size: 11px; background: #e8f0fe; color: var(--primary); padding: 2px 8px; border-radius: 10px; font-weight: 600; }
