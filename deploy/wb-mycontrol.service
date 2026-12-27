@@ -1,0 +1,16 @@
+[Unit]
+Description=WB MyControl: собственный модуль автоматизации Wiren Board
+After=network.target mosquitto.service wb-mqtt-serial.service
+Wants=mosquitto.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/wb-mycontrol
+ExecStart=/usr/bin/python3 -m wb_mycontrol.main --config /etc/wb-mycontrol/config.json --port 8090 --auto-connect
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
