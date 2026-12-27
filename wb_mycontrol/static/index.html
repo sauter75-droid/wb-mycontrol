@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.2</div>
+      <div class="brand">WB MyControl v1.2.1</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -214,6 +214,7 @@
             <p class="muted">Прозвоните выходы кнопкой "Моргнуть" и дайте им человеческие названия.</p>
           </div>
           <div class="workspace-actions">
+            <button id="btnResetClean" class="btn btn-danger-outline">Очистить всё (чистый лист)</button>
             <button id="btnRefreshDevices" class="btn btn-outline">Обновить с WB</button>
             <button id="btnAddOutput" class="btn btn-primary">+ Добавить выход</button>
           </div>

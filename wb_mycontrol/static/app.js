@@ -19,15 +19,8 @@
   let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [], autoRules: [] };
   let runtimeState = { isNight: false, curtains: {}, heating: {}, motion: {}, autoRules: {}, logs: [] };
   let activeAutoCategory = 'motion';
-  let discoveredSensors = [
-    { topic: 'wb-msw-v4_10/Max Motion', label: 'WB-MSW (10): Движение (Max Motion)', kind: 'motion' },
-    { topic: 'wb-msw-v4_10/Sound Level', label: 'WB-MSW (10): Шум дБ (Sound Level)', kind: 'sound' },
-    { topic: 'wb-msw-v4_10/CO2', label: 'WB-MSW (10): CO2 ppm', kind: 'co2' },
-    { topic: 'wb-msw-v4_10/Humidity', label: 'WB-MSW (10): Влажность %', kind: 'humidity' },
-    { topic: 'wb-msw-v4_10/Temperature', label: 'WB-MSW (10): Температура C', kind: 'temperature' },
-    { topic: 'wb-msw-v4_10/Illuminance', label: 'WB-MSW (10): Освещённость лк', kind: 'illuminance' },
-    { topic: 'wb-m1w2_15/External Sensor 1', label: 'WB-M1W2 (15): Датчик пола 1', kind: 'temperature' },
-  ];
+  let discoveredSensors = [];
+  let discoveredInputs = new Set();
   let selectedRoomId = null;
   let selectedKeyRef = null;
   let captureListening = false;
@@ -35,13 +28,6 @@
   let lastCapturedKeyRef = null;
   let demoMode = false;
   let toggleTracker = {};
-  let discoveredInputs = new Set([
-    'wb-mr6c_12/Input 1',
-    'wb-mr6c_12/Input 2',
-    'wb-mr6c_12/Input 3',
-    'wb-mcm8_20/Input 1',
-    'wb-mcm8_20/Input 2',
-  ]);
 
   const POST_TYPES = [
     { value: '1gang', label: '1 клавиша' },
@@ -1232,6 +1218,17 @@
     document.getElementById('btnTestShort').onclick = () => { const k = getSelectedKey(); if (k && k.shortTarget) blinkOutput(k.shortTarget); };
     document.getElementById('btnClearKey').onclick = () => { const k = getSelectedKey(); if (k) { Object.assign(k, createKey(k.index)); scheduleApply(); renderFrames(); renderKeyEditor(); } };
 
+    document.getElementById('btnResetClean').onclick = async () => {
+      if (!confirm('Очистить все комнаты, выходы и правила и загрузить только реальные устройства с этого контроллера WB?')) return;
+      const res = await (await fetch('api/config/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (res.config) {
+        config = res.config;
+        selectedRoomId = null;
+        selectedKeyRef = null;
+        renderAll();
+        await refreshDevicesFromWb();
+      }
+    };
     document.getElementById('btnRefreshDevices').onclick = refreshDevicesFromWb;
     document.getElementById('btnAddOutput').onclick = () => { config.outputs.push({ topic: 'wb-mr6c_12/K1', name: 'Новый свет', roomId: selectedRoomId || '', loadType: 'light' }); scheduleApply(); renderAll(); };
     document.getElementById('btnAddCurtain').onclick = () => { config.curtains.push({ id: uid('curt'), name: 'Новая штора', roomId: selectedRoomId || '', openTopic: '', closeTopic: '', travelSec: 18 }); scheduleApply(); renderCurtains(); populateSelects(); };

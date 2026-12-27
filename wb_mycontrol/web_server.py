@@ -186,6 +186,13 @@ def make_handler(engine, web_port):
                 engine.update_config(body)
                 return self._send_json(200, {"ok": True})
 
+            if path == "/api/config/reset":
+                from .engine import create_default_config
+                fresh = create_default_config()
+                fresh["mqtt"] = engine.config.get("mqtt", fresh["mqtt"])
+                engine.update_config(fresh)
+                return self._send_json(200, {"ok": True, "config": engine.config})
+
             if path == "/api/mqtt/connect":
                 engine.demo_mode = False
                 engine.connect_mqtt(

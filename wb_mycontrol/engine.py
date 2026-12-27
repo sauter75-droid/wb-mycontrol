@@ -26,220 +26,73 @@ def make_uid(prefix):
 
 
 def create_default_config():
-    """Создаёт стартовую конфигурацию со всеми типовыми сценариями объекта."""
-    r_living = "room_living"
-    r_bed = "room_bed"
-    r_hall = "room_hall"
-
-    def mk_key(idx):
-        return {
-            "id": make_uid("key"),
-            "index": idx,
-            "label": "",
-            "input": "",
-            "currentOutput": "",
-            "shortAction": "toggle",
-            "shortTarget": "",
-            "shortTarget2": "",
-            "doubleAction": "none",
-            "doubleTarget": "",
-            "longAction": "none",
-            "longTarget": "",
-            "note": "",
-        }
-
-    def mk_post(ptype):
-        cnt = 3 if ptype == "3gang" else 2 if ptype == "2gang" else 1 if ptype == "1gang" else 0
-        return {"id": make_uid("post"), "type": ptype, "keys": [mk_key(i) for i in range(cnt)]}
-
-    def mk_frame(title, presets):
-        grid = [[mk_post(pt) for pt in row] for row in presets]
-        return {"id": make_uid("frame"), "title": title, "rows": len(grid), "cols": len(grid[0]), "grid": grid}
-
+    """Создаёт чистую пустую конфигурацию нового объекта (без выдуманных комнат и устройств)."""
     return {
-        "name": "Мой объект Wiren Board",
+        "name": "Новый объект Wiren Board",
         "mqtt": {"host": "127.0.0.1", "port": 1883, "username": "", "password": ""},
         "engineEnabled": True,
         "nightMode": {
             "autoSchedule": True,
             "start": "23:00",
             "end": "07:00",
-            "manualOverride": None,  # None (по расписанию), True (принудительно ночь), False (день)
+            "manualOverride": None,
         },
-        "rooms": [
-            {
-                "id": r_living,
-                "name": "Гостиная",
-                "frames": [
-                    mk_frame(
-                        "Блок у входа (2 ряда по 4 поста)",
-                        [
-                            ["2gang", "1gang", "1gang", "2gang"],
-                            ["1gang", "2gang", "socket", "1gang"],
-                        ],
-                    )
-                ],
-            },
-            {
-                "id": r_bed,
-                "name": "Спальня",
-                "frames": [mk_frame("У кровати слева", [["2gang", "1gang", "socket"]])],
-            },
-            {
-                "id": r_hall,
-                "name": "Прихожая",
-                "frames": [mk_frame("У входной двери", [["2gang", "1gang"]])],
-            },
-        ],
-        "outputs": [
-            {"topic": "wb-mr6c_12/K1", "name": "Люстра гостиная", "roomId": r_living, "loadType": "light"},
-            {"topic": "wb-mr6c_12/K2", "name": "Треки гостиная", "roomId": r_living, "loadType": "light"},
-            {"topic": "wb-mr6c_12/K3", "name": "Штора гостиная (открыть)", "roomId": r_living, "loadType": "curtain"},
-            {"topic": "wb-mr6c_12/K4", "name": "Штора гостиная (закрыть)", "roomId": r_living, "loadType": "curtain"},
-            {"topic": "wb-mr6c_12/K5", "name": "Тёплый пол гостиная", "roomId": r_living, "loadType": "heating"},
-            {"topic": "wb-mr6c_12/K6", "name": "Бра спальня", "roomId": r_bed, "loadType": "light"},
-            {"topic": "wb-led_30/Channel 1", "name": "Подсветка штор (лента)", "roomId": r_living, "loadType": "dimmer"},
-            {"topic": "wb-led_30/Channel 2", "name": "Подсветка прихожей", "roomId": r_hall, "loadType": "dimmer"},
-        ],
-        "curtains": [
-            {
-                "id": "curt_living",
-                "name": "Штора гостиная",
-                "roomId": r_living,
-                "openTopic": "wb-mr6c_12/K3",
-                "closeTopic": "wb-mr6c_12/K4",
-                "travelSec": 18,
-            }
-        ],
-        "heating": [
-            {
-                "id": "heat_living",
-                "name": "Тёплый пол гостиная",
-                "roomId": r_living,
-                "sensorTopic": "wb-m1w2_15/External Sensor 1",
-                "relayTopic": "wb-mr6c_12/K5",
-                "enabled": True,
-                "targetTemp": 25.0,
-                "nightTemp": 22.0,
-                "hysteresis": 0.5,
-                "maxTemp": 31.0,
-            }
-        ],
-        "scenes": [
-            {
-                "id": "scene_cinema",
-                "name": "Кино",
-                "roomId": r_living,
-                "steps": [
-                    {"type": "output_off", "target": "wb-mr6c_12/K1", "value": "0"},
-                    {"type": "output_off", "target": "wb-mr6c_12/K2", "value": "0"},
-                    {"type": "dimmer_set", "target": "wb-led_30/Channel 1", "value": "15"},
-                    {"type": "curtain_close", "target": "curt_living", "value": ""},
-                ],
-            },
-            {
-                "id": "scene_dark_room",
-                "name": "Тёмная комната",
-                "roomId": r_living,
-                "steps": [
-                    {"type": "room_off", "target": r_living, "value": ""},
-                    {"type": "curtain_close", "target": "curt_living", "value": ""},
-                ],
-            },
-            {
-                "id": "scene_away",
-                "name": "Ушёл из дома",
-                "roomId": "",
-                "steps": [
-                    {"type": "home_off", "target": "", "value": ""},
-                    {"type": "curtain_close", "target": "curt_living", "value": ""},
-                ],
-            },
-        ],
-        "motionRules": [
-            {
-                "id": "mot_hall",
-                "name": "Свет прихожая по движению",
-                "roomId": r_hall,
-                "enabled": True,
-                "sensorTopic": "wb-msw-v4_10/Max Motion",
-                "threshold": 60,
-                "targetTopic": "wb-led_30/Channel 2",
-                "isDimmer": True,
-                "dayLevel": 100,
-                "nightLevel": 20,
-                "timeoutSec": 90,
-                "onlyNight": False,
-                "respectManual": True,
-            }
-        ],
-        "autoRules": [
-            {
-                "id": "ar_co2_blink",
-                "category": "climate",
-                "name": "Высокий CO2: предупредить морганием света",
-                "enabled": False,
-                "triggerKind": "co2",
-                "sensorTopic": "wb-msw-v4_10/CO2",
-                "operator": ">=",
-                "threshold": 1000,
-                "resetValue": 850,
-                "action": "blink_3",
-                "target": "wb-mr6c_12/K1",
-                "value": "100",
-                "nightValue": "20",
-                "timeoutSec": 0,
-                "onlyNight": False,
-                "respectManual": True,
-            },
-            {
-                "id": "ar_hum_vent",
-                "category": "climate",
-                "name": "Влажность в ванной: включить вытяжку",
-                "enabled": False,
-                "triggerKind": "humidity",
-                "sensorTopic": "wb-msw-v4_10/Humidity",
-                "operator": ">=",
-                "threshold": 65,
-                "resetValue": 55,
-                "action": "hold_on",
-                "target": "wb-mr6c_12/K2",
-                "value": "1",
-                "nightValue": "1",
-                "timeoutSec": 0,
-                "onlyNight": False,
-                "respectManual": False,
-            },
-            {
-                "id": "ar_noise_sec",
-                "category": "security",
-                "name": "Громкий шум: включить свет (имитация присутствия)",
-                "enabled": False,
-                "triggerKind": "sound",
-                "sensorTopic": "wb-msw-v4_10/Sound Level",
-                "operator": ">=",
-                "threshold": 65,
-                "resetValue": 50,
-                "action": "turn_on_timer",
-                "target": "wb-mr6c_12/K1",
-                "value": "1",
-                "nightValue": "1",
-                "timeoutSec": 120,
-                "onlyNight": True,
-                "respectManual": True,
-            },
-        ],
+        "rooms": [],
+        "outputs": [],
+        "curtains": [],
+        "heating": [],
+        "scenes": [],
+        "motionRules": [],
+        "autoRules": [],
     }
 
 
+# Системные и служебные устройства WB, которые НЕ должны попадать в список "Свет и выходы"
+IGNORED_OUTPUT_DEVICES = (
+    "wbrules",
+    "buzzer",
+    "system",
+    "network",
+    "hwmon",
+    "power_status",
+    "battery",
+    "alarms",
+    "wb-adc",
+    "metrics",
+    "device_manager",
+)
+
+IGNORED_OUTPUT_CONTROLS = (
+    "5v_out",
+    "v_out",
+    "rule debugging",
+    "rule_enabled",
+    "reboot",
+    "gsm",
+    "serial",
+    "buzzer",
+)
+
+
 def classify_control(dev_id, ctrl_id, ctrl_meta):
-    """Определяет роль контрола WB: вход, выход, датчик или прочее."""
-    lower = f"{dev_id}/{ctrl_id}".lower()
+    """Определяет роль контрола WB: вход, выход, датчик или прочее (отсеивая системный мусор)."""
+    dev_l = dev_id.lower()
+    ctrl_l = ctrl_id.lower()
+    lower = f"{dev_l}/{ctrl_l}"
     ctype = (ctrl_meta.get("type") or "").lower()
     readonly = bool(ctrl_meta.get("readonly", False))
 
+    # Игнорируем системные и служебные модули WB (wbrules, buzzer, wbsc_*, mc_*, питание V_OUT/5V_OUT)
+    if (
+        dev_l in IGNORED_OUTPUT_DEVICES
+        or dev_l.startswith("wbsc_")
+        or dev_l.startswith("mc_")
+        or any(bad in ctrl_l for bad in IGNORED_OUTPUT_CONTROLS)
+    ):
+        return "system"
+
     if any(k in lower for k in ("input", "counter", "press", "ext1_in", "ext2_in", "ext3_in")) or (
-        dev_id.startswith("wb-gpio") and "in" in ctrl_id.lower()
+        dev_l.startswith("wb-gpio") and "in" in ctrl_l
     ):
         return "input"
     if (
