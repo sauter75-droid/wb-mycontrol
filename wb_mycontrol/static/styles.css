@@ -208,7 +208,28 @@ body {
 .data-table { width: 100%; border-collapse: collapse; }
 .data-table th, .data-table td { border-bottom: 1px solid #e5e9f0; padding: 8px 8px; text-align: left; font-size: 13px; }
 .data-table th { background: #f8fafc; font-weight: 700; color: #334155; }
-.data-table input, .data-table select { padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; width: 100%; }
+.data-table input:not([type="checkbox"]), .data-table select { padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; width: 100%; }
+.data-table input[type="checkbox"] { width: auto; margin: 0 5px 0 0; vertical-align: middle; }
+.opts-cell { display: flex; flex-direction: column; gap: 3px; white-space: nowrap; font-size: 11px; }
+.opts-cell label { display: inline-flex; align-items: center; cursor: pointer; }
+.cat-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.cat-btn {
+  padding: 6px 12px; border-radius: 16px; border: 1px solid var(--border);
+  background: #f8fafc; color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600;
+}
+.cat-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.rule-card {
+  border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+  background: #f8fafc; margin-bottom: 10px;
+}
+.rule-card-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 8px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0;
+}
+.rule-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px; align-items: end;
+}
 
 .passport-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .passport-sheet { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }

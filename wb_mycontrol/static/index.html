@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.1</div>
+      <div class="brand">WB MyControl v1.2</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -40,7 +40,7 @@
     <button class="tab active" data-tab="frames">1. Выключатели</button>
     <button class="tab" data-tab="outputs">2. Свет и выходы</button>
     <button class="tab" data-tab="scenes">3. Сцены</button>
-    <button class="tab" data-tab="motion">4. Движение</button>
+    <button class="tab" data-tab="motion">4. Автоматика и датчики</button>
     <button class="tab" data-tab="curtains">5. Шторы</button>
     <button class="tab" data-tab="heating">6. Тёплый пол</button>
     <button class="tab" data-tab="passport">7. Паспорт (PDF)</button>
@@ -257,34 +257,54 @@
       </div>
     </section>
 
-    <!-- ВКЛАДКА 4: ДАТЧИКИ ДВИЖЕНИЯ И НОЧНОЙ СВЕТ -->
+    <!-- ВКЛАДКА 4: УМНЫЙ КОНСТРУКТОР АВТОМАТИКИ И ДАТЧИКОВ (ПО КАТЕГОРИЯМ) -->
     <section id="tab-motion" class="tab-panel">
       <div class="panel-card">
         <div class="panel-header">
           <div>
-            <h2>Сценарии по движению и присутствию</h2>
-            <p class="muted">Автоматически включают свет с разной яркостью днём и ночью. Если свет включили вручную с клавиши, таймер датчика не погасит его.</p>
+            <h2>Помощник сценариев по датчикам (разложено по видам)</h2>
+            <p class="muted">Выберите вид события ("На движение", "На шум", "На влажность", "На CO2", "На температуру"): список датчиков сам подберёт нужный канал на вашем контроллере WB.</p>
           </div>
-          <button id="btnAddMotion" class="btn btn-primary">+ Добавить правило движения</button>
+          <div class="workspace-actions">
+            <button id="btnRefreshSensors" class="btn btn-outline">Обновить датчики с WB</button>
+            <button id="btnAddMotion" class="btn btn-primary">+ Движение и свет</button>
+            <button id="btnAddAutoRule" class="btn btn-ok">+ Новое правило ("ЕСЛИ ... ТО ...")</button>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Название</th>
-                <th>Датчик WB</th>
-                <th>Порог</th>
-                <th>Целевой свет</th>
-                <th>Днём %</th>
-                <th>Ночью %</th>
-                <th>Таймер (с)</th>
-                <th>Опции</th>
-                <th>Статус</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="motionTableBody"></tbody>
-          </table>
+
+        <div class="cat-tabs" id="autoCatTabs">
+          <button class="cat-btn active" data-cat="motion">Движение и свет</button>
+          <button class="cat-btn" data-cat="climate">Климат (Влажность / CO2 / Температура)</button>
+          <button class="cat-btn" data-cat="security">Безопасность (Шум / Протечка / Геркон)</button>
+          <button class="cat-btn" data-cat="custom">Свои и необычные правила</button>
+        </div>
+
+        <!-- Подраздел 1: Движение и свет -->
+        <div id="sub-motion">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="min-width:170px;">Название</th>
+                  <th style="min-width:220px;">Датчик движения (из WB)</th>
+                  <th style="width:72px;">Порог</th>
+                  <th style="min-width:180px;">Целевой свет</th>
+                  <th style="width:68px;">Днём %</th>
+                  <th style="width:68px;">Ночью %</th>
+                  <th style="width:74px;">Таймер (с)</th>
+                  <th style="min-width:130px;">Опции</th>
+                  <th style="min-width:105px;">Статус</th>
+                  <th style="width:75px;"></th>
+                </tr>
+              </thead>
+              <tbody id="motionTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Подразделы 2-4: Конструктор правил по категориям (Климат, Безопасность, Свои) -->
+        <div id="sub-autorules" class="hidden">
+          <div id="autoRulesContainer"></div>
         </div>
       </div>
     </section>

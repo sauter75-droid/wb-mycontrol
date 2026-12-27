@@ -132,6 +132,14 @@ def make_handler(engine, web_port):
                             k: {"active": v.get("active", False), "lastTrigger": v.get("lastTrigger", "")}
                             for k, v in engine.motion_runtime.items()
                         },
+                        "autoRules": {
+                            k: {
+                                "active": v.get("active", False),
+                                "lastTrigger": v.get("lastTrigger", ""),
+                                "lastValue": v.get("lastValue"),
+                            }
+                            for k, v in engine.auto_runtime.items()
+                        },
                         "logs": engine.recent_logs[-40:],
                     },
                 )

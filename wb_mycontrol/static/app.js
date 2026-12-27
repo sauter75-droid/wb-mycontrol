@@ -16,8 +16,18 @@
       .replace(/"/g, '&quot;');
   }
 
-  let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [] };
-  let runtimeState = { isNight: false, curtains: {}, heating: {}, motion: {}, logs: [] };
+  let config = { name: 'Мой объект', mqtt: { host: '127.0.0.1', port: 1883 }, engineEnabled: true, nightMode: { autoSchedule: true, start: '23:00', end: '07:00', manualOverride: null }, rooms: [], outputs: [], curtains: [], heating: [], scenes: [], motionRules: [], autoRules: [] };
+  let runtimeState = { isNight: false, curtains: {}, heating: {}, motion: {}, autoRules: {}, logs: [] };
+  let activeAutoCategory = 'motion';
+  let discoveredSensors = [
+    { topic: 'wb-msw-v4_10/Max Motion', label: 'WB-MSW (10): Движение (Max Motion)', kind: 'motion' },
+    { topic: 'wb-msw-v4_10/Sound Level', label: 'WB-MSW (10): Шум дБ (Sound Level)', kind: 'sound' },
+    { topic: 'wb-msw-v4_10/CO2', label: 'WB-MSW (10): CO2 ppm', kind: 'co2' },
+    { topic: 'wb-msw-v4_10/Humidity', label: 'WB-MSW (10): Влажность %', kind: 'humidity' },
+    { topic: 'wb-msw-v4_10/Temperature', label: 'WB-MSW (10): Температура C', kind: 'temperature' },
+    { topic: 'wb-msw-v4_10/Illuminance', label: 'WB-MSW (10): Освещённость лк', kind: 'illuminance' },
+    { topic: 'wb-m1w2_15/External Sensor 1', label: 'WB-M1W2 (15): Датчик пола 1', kind: 'temperature' },
+  ];
   let selectedRoomId = null;
   let selectedKeyRef = null;
   let captureListening = false;
@@ -498,37 +508,101 @@
     });
   }
 
+  // Классификация канала датчика по виду события (чтобы не копаться в универсальном датчике)
+  function detectSensorKind(topic, type) {
+    const low = String(topic || '').toLowerCase();
+    const ct = String(type || '').toLowerCase();
+    if (low.includes('motion') || low.includes('presence')) return 'motion';
+    if (low.includes('sound') || low.includes('noise') || ct === 'sound_level') return 'sound';
+    if (low.includes('co2') || low.includes('voc') || ct === 'concentration') return 'co2';
+    if (low.includes('humid') || ct === 'rel_humidity') return 'humidity';
+    if (low.includes('temp') || low.includes('external sensor') || ct === 'temperature') return 'temperature';
+    if (low.includes('illum') || low.includes('lux') || ct === 'illuminance') return 'illuminance';
+    if (low.includes('leak') || low.includes('water') || low.includes('mwac')) return 'leak';
+    if (low.includes('input') || low.includes('in')) return 'contact';
+    return 'other';
+  }
+
+  function buildSensorOptions(filterKind, currentTopic) {
+    let list = discoveredSensors;
+    if (filterKind && filterKind !== 'any') {
+      const matched = discoveredSensors.filter((s) => s.kind === filterKind || (filterKind === 'motion' && s.kind === 'contact'));
+      if (matched.length > 0) list = matched;
+    }
+    const seen = new Set();
+    const opts = ['<option value="">-- Выберите датчик с контроллера --</option>'];
+    list.forEach((s) => {
+      if (seen.has(s.topic)) return;
+      seen.add(s.topic);
+      opts.push(`<option value="${escapeHtml(s.topic)}" ${currentTopic === s.topic ? 'selected' : ''}>${escapeHtml(s.label)} [${escapeHtml(s.topic)}]</option>`);
+    });
+    if (currentTopic && !seen.has(currentTopic)) {
+      opts.push(`<option value="${escapeHtml(currentTopic)}" selected>${escapeHtml(currentTopic)} (текущий)</option>`);
+    }
+    return opts.join('');
+  }
+
   // ============================================================================
-  // Вкладка 4: Сценарии по движению и присутствию
+  // Вкладка 4: Помощник сценариев по датчикам (по категориям)
   // ============================================================================
 
+  const TRIGGER_KINDS = {
+    motion: { label: 'На движение', defThresh: 60, defReset: 10 },
+    sound: { label: 'На шум (дБ)', defThresh: 65, defReset: 50 },
+    humidity: { label: 'На влажность (%)', defThresh: 65, defReset: 55 },
+    co2: { label: 'На CO2 (ppm)', defThresh: 1000, defReset: 850 },
+    temperature: { label: 'На температуру (C)', defThresh: 26, defReset: 24 },
+    illuminance: { label: 'На освещённость (лк)', defThresh: 50, defReset: 80 },
+    leak: { label: 'На протечку / контакт', defThresh: 1, defReset: 0 },
+    any: { label: 'Любой параметр WB', defThresh: 1, defReset: 0 },
+  };
+
+  const AUTO_ACTIONS = {
+    turn_on_timer: 'Включить на время (таймер)',
+    hold_on: 'Держать включённым, пока условие верно',
+    blink_3: 'Поморгать светом 3 раза (оповещение)',
+    turn_on: 'Включить выход',
+    turn_off: 'Выключить выход',
+    dimmer_set: 'Задать яркость диммера (%)',
+    run_scene: 'Запустить сцену (Кино, Ночь и т.д.)',
+    curtain_open: 'Открыть штору',
+    curtain_close: 'Закрыть штору',
+  };
+
   function renderMotion() {
+    // Показываем либо таблицу движения, либо карточки выбранной категории
+    document.getElementById('sub-motion').classList.toggle('hidden', activeAutoCategory !== 'motion');
+    document.getElementById('sub-autorules').classList.toggle('hidden', activeAutoCategory === 'motion');
+
     const tbody = document.getElementById('motionTableBody');
     tbody.innerHTML = '';
     (config.motionRules || []).forEach((m, idx) => {
       const rt = (runtimeState.motion || {})[m.id] || {};
       const tr = document.createElement('tr');
-      const outOpts = '<option value="">-- выберите --</option>' + (config.outputs || []).map((o) => `<option value="${escapeHtml(o.topic)}" ${m.targetTopic === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)}</option>`).join('');
+      const sensOpts = buildSensorOptions('motion', m.sensorTopic);
+      const outOpts = '<option value="">-- выберите свет --</option>' + (config.outputs || []).map((o) => `<option value="${escapeHtml(o.topic)}" ${m.targetTopic === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)}</option>`).join('');
       const stText = rt.active ? `<span style="color:#1a7f37;font-weight:700;">Активно (${escapeHtml(rt.lastTrigger)})</span>` : 'Ожидание';
 
       tr.innerHTML = `
         <td><input class="m-name" value="${escapeHtml(m.name || '')}" /></td>
-        <td><input class="m-sens" value="${escapeHtml(m.sensorTopic || '')}" placeholder="wb-msw-v4_10/Max Motion" /></td>
+        <td><select class="m-sens">${sensOpts}</select></td>
         <td><input class="m-thr" type="number" value="${Number(m.threshold || 1)}" style="width:62px;" /></td>
         <td><select class="m-tgt">${outOpts}</select></td>
         <td><input class="m-day" type="number" value="${Number(m.dayLevel || 100)}" style="width:60px;" /></td>
         <td><input class="m-night" type="number" value="${Number(m.nightLevel || 20)}" style="width:60px;" /></td>
         <td><input class="m-sec" type="number" value="${Number(m.timeoutSec || 60)}" style="width:66px;" /></td>
-        <td style="font-size:11px;white-space:nowrap;">
-          <label><input type="checkbox" class="m-dim" ${m.isDimmer ? 'checked' : ''} /> Диммер</label><br/>
-          <label><input type="checkbox" class="m-onlyn" ${m.onlyNight ? 'checked' : ''} /> Только ночью</label><br/>
-          <label><input type="checkbox" class="m-man" ${m.respectManual !== false ? 'checked' : ''} /> Ручной приоритет</label>
+        <td>
+          <div class="opts-cell">
+            <label><input type="checkbox" class="m-dim" ${m.isDimmer ? 'checked' : ''} /> Диммер</label>
+            <label><input type="checkbox" class="m-onlyn" ${m.onlyNight ? 'checked' : ''} /> Только ночью</label>
+            <label><input type="checkbox" class="m-man" ${m.respectManual !== false ? 'checked' : ''} /> Ручной приоритет</label>
+          </div>
         </td>
         <td>${stText}</td>
         <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
       `;
       tr.querySelector('.m-name').onchange = (e) => { m.name = e.target.value.trim(); scheduleApply(); };
-      tr.querySelector('.m-sens').onchange = (e) => { m.sensorTopic = e.target.value.trim(); scheduleApply(); };
+      tr.querySelector('.m-sens').onchange = (e) => { m.sensorTopic = e.target.value; scheduleApply(); };
       tr.querySelector('.m-thr').onchange = (e) => { m.threshold = Number(e.target.value || 1); scheduleApply(); };
       tr.querySelector('.m-tgt').onchange = (e) => { m.targetTopic = e.target.value; scheduleApply(); };
       tr.querySelector('.m-day').onchange = (e) => { m.dayLevel = Number(e.target.value || 100); scheduleApply(); };
@@ -539,6 +613,105 @@
       tr.querySelector('.m-man').onchange = (e) => { m.respectManual = e.target.checked; scheduleApply(); };
       tr.querySelector('.btn-del').onclick = () => { config.motionRules.splice(idx, 1); scheduleApply(); renderMotion(); };
       tbody.appendChild(tr);
+    });
+
+    renderAutoRules();
+  }
+
+  function renderAutoRules() {
+    const box = document.getElementById('autoRulesContainer');
+    if (!box) return;
+    box.innerHTML = '';
+    const list = (config.autoRules || []).filter((r) => (r.category || 'custom') === activeAutoCategory);
+    if (!list.length) {
+      box.innerHTML = '<div class="empty-state">В этой категории правил пока нет. Нажмите "+ Новое правило".</div>';
+      return;
+    }
+
+    list.forEach((r) => {
+      const rt = (runtimeState.autoRules || {})[r.id] || {};
+      const card = document.createElement('div');
+      card.className = 'rule-card';
+
+      const kindOpts = Object.keys(TRIGGER_KINDS).map((k) => `<option value="${k}" ${r.triggerKind === k ? 'selected' : ''}>${TRIGGER_KINDS[k].label}</option>`).join('');
+      const sensOpts = buildSensorOptions(r.triggerKind || 'any', r.sensorTopic);
+      const actOpts = Object.keys(AUTO_ACTIONS).map((k) => `<option value="${k}" ${r.action === k ? 'selected' : ''}>${AUTO_ACTIONS[k]}</option>`).join('');
+
+      let tgtOpts = '<option value="">-- выберите цель --</option>';
+      if (r.action === 'run_scene') {
+        tgtOpts += (config.scenes || []).map((s) => `<option value="${escapeHtml(s.id)}" ${r.target === s.id ? 'selected' : ''}>[Сцена] ${escapeHtml(s.name)}</option>`).join('');
+      } else if (r.action === 'curtain_open' || r.action === 'curtain_close') {
+        tgtOpts += (config.curtains || []).map((c) => `<option value="${escapeHtml(c.id)}" ${r.target === c.id ? 'selected' : ''}>[Штора] ${escapeHtml(c.name)}</option>`).join('');
+      } else {
+        tgtOpts += (config.outputs || []).map((o) => `<option value="${escapeHtml(o.topic)}" ${r.target === o.topic ? 'selected' : ''}>${escapeHtml(o.name || o.topic)} [${escapeHtml(o.topic)}]</option>`).join('');
+      }
+
+      const statusBadge = rt.active
+        ? `<span class="mini-tag ok">Сработало (${escapeHtml(rt.lastTrigger)})</span>`
+        : rt.lastValue != null
+        ? `<span class="mini-tag">Значение: ${rt.lastValue}</span>`
+        : '<span class="mini-tag">Ожидание</span>';
+
+      card.innerHTML = `
+        <div class="rule-card-head">
+          <div style="display:flex;align-items:center;gap:10px;flex:1;">
+            <label style="display:inline-flex;align-items:center;gap:5px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" class="ar-en" ${r.enabled ? 'checked' : ''} /> Вкл
+            </label>
+            <input class="frame-title-input ar-name" value="${escapeHtml(r.name || '')}" style="width:320px;" />
+            ${statusBadge}
+          </div>
+          <button class="btn btn-sm btn-danger-outline ar-del">Удалить</button>
+        </div>
+        <div class="rule-grid">
+          <div class="field"><label>1. Событие (на что реагировать)</label><select class="ar-kind">${kindOpts}</select></div>
+          <div class="field"><label>2. Датчик (из вашего WB)</label><select class="ar-sens">${sensOpts}</select></div>
+          <div class="field"><label>3. Условие и порог</label>
+            <div style="display:flex;gap:4px;">
+              <select class="ar-op" style="width:65px;">
+                <option value=">=" ${r.operator === '>=' ? 'selected' : ''}>&gt;=</option>
+                <option value="<=" ${r.operator === '<=' ? 'selected' : ''}>&lt;=</option>
+                <option value="==" ${r.operator === '==' ? 'selected' : ''}>==</option>
+              </select>
+              <input class="ar-thr" type="number" step="0.5" value="${Number(r.threshold ?? 0)}" />
+            </div>
+          </div>
+          <div class="field"><label>Сброс (норма)</label><input class="ar-rst" type="number" step="0.5" value="${r.resetValue ?? ''}" placeholder="гистерезис" /></div>
+          <div class="field"><label>4. Что сделать</label><select class="ar-act">${actOpts}</select></div>
+          <div class="field"><label>5. На каком устройстве</label><select class="ar-tgt">${tgtOpts}</select></div>
+          <div class="field"><label>Таймер (сек) / Ночь</label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input class="ar-sec" type="number" value="${Number(r.timeoutSec || 0)}" style="width:76px;" title="Таймер автовыключения в секундах" />
+              <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;"><input type="checkbox" class="ar-night" ${r.onlyNight ? 'checked' : ''} /> Только ночью</label>
+            </div>
+          </div>
+        </div>
+      `;
+
+      card.querySelector('.ar-en').onchange = (e) => { r.enabled = e.target.checked; scheduleApply(); };
+      card.querySelector('.ar-name').onchange = (e) => { r.name = e.target.value.trim(); scheduleApply(); };
+      card.querySelector('.ar-kind').onchange = (e) => {
+        r.triggerKind = e.target.value;
+        const meta = TRIGGER_KINDS[r.triggerKind];
+        if (meta) { r.threshold = meta.defThresh; r.resetValue = meta.defReset; }
+        r.sensorTopic = '';
+        scheduleApply();
+        renderAutoRules();
+      };
+      card.querySelector('.ar-sens').onchange = (e) => { r.sensorTopic = e.target.value; scheduleApply(); };
+      card.querySelector('.ar-op').onchange = (e) => { r.operator = e.target.value; scheduleApply(); };
+      card.querySelector('.ar-thr').onchange = (e) => { r.threshold = Number(e.target.value || 0); scheduleApply(); };
+      card.querySelector('.ar-rst').onchange = (e) => { r.resetValue = e.target.value === '' ? '' : Number(e.target.value); scheduleApply(); };
+      card.querySelector('.ar-act').onchange = (e) => { r.action = e.target.value; r.target = ''; scheduleApply(); renderAutoRules(); };
+      card.querySelector('.ar-tgt').onchange = (e) => { r.target = e.target.value; scheduleApply(); };
+      card.querySelector('.ar-sec').onchange = (e) => { r.timeoutSec = Number(e.target.value || 0); scheduleApply(); };
+      card.querySelector('.ar-night').onchange = (e) => { r.onlyNight = e.target.checked; scheduleApply(); };
+      card.querySelector('.ar-del').onclick = () => {
+        config.autoRules = (config.autoRules || []).filter((x) => x.id !== r.id);
+        scheduleApply();
+        renderAutoRules();
+      };
+      box.appendChild(card);
     });
   }
 
@@ -612,7 +785,7 @@
 
       tr.innerHTML = `
         <td><input class="h-name" value="${escapeHtml(h.name || '')}" /></td>
-        <td><input class="h-sens" value="${escapeHtml(h.sensorTopic || '')}" /></td>
+        <td><select class="h-sens">${buildSensorOptions('temperature', h.sensorTopic)}</select></td>
         <td><input class="h-rel" value="${escapeHtml(h.relayTopic || '')}" list="outputsDatalist" /></td>
         <td><input class="h-tgt" type="number" step="0.5" value="${Number(h.targetTemp || 24)}" style="width:70px;" /></td>
         <td><input class="h-hyst" type="number" step="0.1" value="${Number(h.hysteresis || 0.5)}" style="width:65px;" /></td>
@@ -783,20 +956,30 @@
       const resp = await fetch('api/devices');
       const data = await resp.json();
       let added = 0;
+      const freshSensors = [];
       (data.devices || []).forEach((dev) => {
         if (dev.id.startsWith('mc_')) return;
         dev.controls.forEach((ctrl) => {
           const topic = `${dev.id}/${ctrl.id}`;
           if (ctrl.role === 'input') {
-            discoveredInputs.add(topic.replace(/\s+(Single|Double|Long|Shortlong)\s+Press\s+Counter$/i, ''));
+            const base = topic.replace(/\s+(Single|Double|Long|Shortlong)\s+Press\s+Counter$/i, '');
+            discoveredInputs.add(base);
+            if (!/Counter$/i.test(ctrl.id)) {
+              freshSensors.push({ topic, label: `${dev.title}: ${ctrl.title}`, kind: detectSensorKind(topic, ctrl.type) });
+            }
+          } else if (ctrl.role === 'sensor') {
+            freshSensors.push({ topic, label: `${dev.title}: ${ctrl.title}`, kind: detectSensorKind(topic, ctrl.type) });
           } else if (ctrl.role === 'output' && !getOutputInfo(topic)) {
             config.outputs.push({ topic, name: `${dev.title} ${ctrl.title}`, roomId: '', loadType: ctrl.type === 'range' ? 'dimmer' : 'light' });
             added++;
           }
         });
       });
+      if (freshSensors.length > 0) {
+        discoveredSensors = freshSensors;
+      }
       if (added > 0) { scheduleApply(); renderAll(); }
-      else populateSelects();
+      else { populateSelects(); renderMotion(); renderHeating(); }
     } catch (_) {}
   }
 
@@ -908,11 +1091,51 @@
       renderScenes();
       populateSelects();
     };
+    document.querySelectorAll('#autoCatTabs .cat-btn').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#autoCatTabs .cat-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeAutoCategory = btn.dataset.cat;
+        renderMotion();
+      };
+    });
+    document.getElementById('btnRefreshSensors').onclick = refreshDevicesFromWb;
+    document.getElementById('btnAddAutoRule').onclick = () => {
+      if (activeAutoCategory === 'motion') {
+        activeAutoCategory = 'climate';
+        document.querySelectorAll('#autoCatTabs .cat-btn').forEach((b) => b.classList.toggle('active', b.dataset.cat === 'climate'));
+      }
+      const defKind = activeAutoCategory === 'climate' ? 'co2' : activeAutoCategory === 'security' ? 'sound' : 'any';
+      const meta = TRIGGER_KINDS[defKind];
+      config.autoRules = config.autoRules || [];
+      config.autoRules.push({
+        id: uid('ar'),
+        category: activeAutoCategory,
+        name: 'Новое правило',
+        enabled: true,
+        triggerKind: defKind,
+        sensorTopic: '',
+        operator: '>=',
+        threshold: meta.defThresh,
+        resetValue: meta.defReset,
+        action: activeAutoCategory === 'climate' ? 'blink_3' : 'turn_on_timer',
+        target: '',
+        value: '100',
+        nightValue: '20',
+        timeoutSec: 60,
+        onlyNight: false,
+        respectManual: true,
+      });
+      scheduleApply();
+      renderMotion();
+    };
     document.getElementById('btnAddMotion').onclick = () => {
+      activeAutoCategory = 'motion';
+      document.querySelectorAll('#autoCatTabs .cat-btn').forEach((b) => b.classList.toggle('active', b.dataset.cat === 'motion'));
       config.motionRules = config.motionRules || [];
       config.motionRules.push({
         id: uid('mot'), name: 'Новое правило движения', roomId: selectedRoomId || '', enabled: true,
-        sensorTopic: 'wb-msw-v4_10/Max Motion', threshold: 60, targetTopic: '', isDimmer: true,
+        sensorTopic: '', threshold: 60, targetTopic: '', isDimmer: true,
         dayLevel: 100, nightLevel: 20, timeoutSec: 60, onlyNight: false, respectManual: true,
       });
       scheduleApply();

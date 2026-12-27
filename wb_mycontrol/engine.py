@@ -173,6 +173,62 @@ def create_default_config():
                 "respectManual": True,
             }
         ],
+        "autoRules": [
+            {
+                "id": "ar_co2_blink",
+                "category": "climate",
+                "name": "Высокий CO2: предупредить морганием света",
+                "enabled": False,
+                "triggerKind": "co2",
+                "sensorTopic": "wb-msw-v4_10/CO2",
+                "operator": ">=",
+                "threshold": 1000,
+                "resetValue": 850,
+                "action": "blink_3",
+                "target": "wb-mr6c_12/K1",
+                "value": "100",
+                "nightValue": "20",
+                "timeoutSec": 0,
+                "onlyNight": False,
+                "respectManual": True,
+            },
+            {
+                "id": "ar_hum_vent",
+                "category": "climate",
+                "name": "Влажность в ванной: включить вытяжку",
+                "enabled": False,
+                "triggerKind": "humidity",
+                "sensorTopic": "wb-msw-v4_10/Humidity",
+                "operator": ">=",
+                "threshold": 65,
+                "resetValue": 55,
+                "action": "hold_on",
+                "target": "wb-mr6c_12/K2",
+                "value": "1",
+                "nightValue": "1",
+                "timeoutSec": 0,
+                "onlyNight": False,
+                "respectManual": False,
+            },
+            {
+                "id": "ar_noise_sec",
+                "category": "security",
+                "name": "Громкий шум: включить свет (имитация присутствия)",
+                "enabled": False,
+                "triggerKind": "sound",
+                "sensorTopic": "wb-msw-v4_10/Sound Level",
+                "operator": ">=",
+                "threshold": 65,
+                "resetValue": 50,
+                "action": "turn_on_timer",
+                "target": "wb-mr6c_12/K1",
+                "value": "1",
+                "nightValue": "1",
+                "timeoutSec": 120,
+                "onlyNight": True,
+                "respectManual": True,
+            },
+        ],
     }
 
 
@@ -187,9 +243,8 @@ def classify_control(dev_id, ctrl_id, ctrl_meta):
     ):
         return "input"
     if (
-        ctype in ("temperature", "rel_humidity", "illuminance", "concentration", "power", "voltage", "current")
-        or "sensor" in lower
-        or "motion" in lower
+        ctype in ("temperature", "rel_humidity", "illuminance", "concentration", "power", "voltage", "current", "sound_level", "pressure")
+        or any(k in lower for k in ("sensor", "motion", "sound", "co2", "voc", "humid", "temp", "illum", "lux", "leak", "water", "door", "window"))
     ):
         return "sensor"
     if not readonly and (
@@ -224,6 +279,7 @@ class AutomationEngine:
         self.curtain_runtime = {}
         self.heating_runtime = {}
         self.motion_runtime = {}  # rule_id -> {active, timer, manualLocked, lastTrigger}
+        self.auto_runtime = {}  # rule_id -> {active, triggered, timer, lastTrigger, lastValue}
         self.scene_step = {}
         self._btn_state = {}
         self._manual_outputs = set()  # выходы, включённые вручную (для respectManual в движении)
@@ -256,6 +312,7 @@ class AutomationEngine:
                     data.setdefault("nightMode", {"autoSchedule": True, "start": "23:00", "end": "07:00", "manualOverride": None})
                     data.setdefault("scenes", [])
                     data.setdefault("motionRules", [])
+                    data.setdefault("autoRules", [])
                     return data
             except Exception:
                 pass
@@ -276,6 +333,7 @@ class AutomationEngine:
             self.config.setdefault("nightMode", {"autoSchedule": True, "start": "23:00", "end": "07:00", "manualOverride": None})
             self.config.setdefault("scenes", [])
             self.config.setdefault("motionRules", [])
+            self.config.setdefault("autoRules", [])
             self._save_config_file(self.config)
         self.publish_all_virtual_devices()
         self.add_log("Конфигурация сохранена и применена движком.")
@@ -513,8 +571,9 @@ class AutomationEngine:
             return
         if role == "input":
             self._handle_input_change(topic, value)
-        # Проверка правил по движению (может быть и sensor, и input)
+        # Проверка правил по движению и универсального конструктора правил
         self._check_motion_rules(topic, value)
+        self._check_auto_rules(topic, value)
 
     # ------------------------------------------------------------------------
     # Сцены ("Кино", "Тёмная комната", "Ушёл из дома" и любые свои)
@@ -626,6 +685,125 @@ class AutomationEngine:
             t.daemon = True
             rt["timer"] = t
             t.start()
+
+    # ------------------------------------------------------------------------
+    # Универсальный конструктор правил ("ЕСЛИ датчик ... ТО действие ...")
+    # Поддерживает движение, шум, CO2, влажность, температуру, освещённость, протечку
+    # ------------------------------------------------------------------------
+
+    def _blink_output_times(self, topic, times=3):
+        """Моргает указанным светом N раз (удобно для визуального оповещения, например при CO2)."""
+        def worker():
+            prev = self.values.get(topic, "0")
+            for _ in range(times):
+                self.set_output(topic, "1", manual=False)
+                time.sleep(0.45)
+                self.set_output(topic, "0", manual=False)
+                time.sleep(0.45)
+            # Возвращаем исходное состояние
+            if prev not in ("0", "", "false", "False"):
+                self.set_output(topic, prev, manual=False)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _check_auto_rules(self, topic, value):
+        with self.lock:
+            rules = [r for r in self.config.get("autoRules", []) if r.get("enabled", True) and r.get("sensorTopic") == topic]
+        if not rules:
+            return
+
+        try:
+            num_val = float(value)
+        except Exception:
+            num_val = 1.0 if str(value).lower() == "true" else 0.0
+
+        for rule in rules:
+            rid = rule["id"]
+            op = rule.get("operator", ">=")
+            thresh = float(rule.get("threshold") or 0)
+            reset_val = rule.get("resetValue")
+            target = rule.get("target", "")
+            action = rule.get("action", "turn_on")
+
+            rt = self.auto_runtime.setdefault(rid, {"active": False, "triggered": False, "timer": None, "lastTrigger": "", "lastValue": None})
+            rt["lastValue"] = num_val
+
+            matched = (
+                (op == ">=" and num_val >= thresh)
+                or (op == "<=" and num_val <= thresh)
+                or (op == "==" and abs(num_val - thresh) < 0.001)
+            )
+
+            # Гистерезис сброса (чтобы не спамило повторно, пока показатель не вернётся в норму)
+            if not matched:
+                if reset_val is not None and str(reset_val) != "":
+                    rv = float(reset_val)
+                    should_reset = (op == ">=" and num_val <= rv) or (op == "<=" and num_val >= rv) or (op == "==")
+                else:
+                    should_reset = True
+
+                if should_reset and rt["triggered"]:
+                    rt["triggered"] = False
+                    if action == "hold_on" and target:
+                        self.set_output(target, "0", manual=False)
+                        rt["active"] = False
+                        self.add_log(f"Правило '{rule['name']}': показатель в норме ({num_val}), выключен {target}")
+                continue
+
+            if rule.get("onlyNight") and not self.is_night_now():
+                continue
+
+            # Для разовых действий (моргание, запуск сцены, штора) не повторяем, пока не сбросится
+            if action in ("blink_3", "run_scene", "curtain_open", "curtain_close", "turn_on", "turn_off") and rt["triggered"]:
+                continue
+
+            if rule.get("respectManual", True) and target in self._manual_outputs and action in ("turn_on_timer", "hold_on"):
+                continue
+
+            rt["triggered"] = True
+            rt["active"] = True
+            rt["lastTrigger"] = time.strftime("%H:%M:%S")
+            self.add_log(f"Правило '{rule['name']}': сработало ({num_val} {op} {thresh}) -> {action}")
+
+            if action == "turn_on" and target:
+                self.set_output(target, "1", manual=False)
+            elif action == "turn_off" and target:
+                self.set_output(target, "0", manual=False)
+                rt["active"] = False
+            elif action == "hold_on" and target:
+                self.set_output(target, "1", manual=False)
+            elif action == "dimmer_set" and target:
+                lvl = rule.get("nightValue", "20") if self.is_night_now() else rule.get("value", "100")
+                self.set_output(target, str(lvl), manual=False)
+            elif action == "blink_3" and target:
+                self._blink_output_times(target, 3)
+            elif action == "run_scene" and target:
+                self.run_scene(target)
+            elif action == "curtain_open" and target:
+                self.control_curtain(target, "open")
+            elif action == "curtain_close" and target:
+                self.control_curtain(target, "close")
+            elif action == "turn_on_timer" and target:
+                lvl = rule.get("nightValue", "20") if self.is_night_now() else rule.get("value", "1")
+                self.set_output(target, str(lvl), manual=False)
+                if rt.get("timer"):
+                    rt["timer"].cancel()
+                tsec = max(5, int(rule.get("timeoutSec") or 60))
+
+                def off_timer(r_id=rid, tgt=target, r_name=rule["name"], respect=rule.get("respectManual", True)):
+                    if respect and tgt in self._manual_outputs:
+                        return
+                    self.set_output(tgt, "0", manual=False)
+                    st = self.auto_runtime.get(r_id)
+                    if st:
+                        st["active"] = False
+                        st["triggered"] = False
+                        st["timer"] = None
+                    self.add_log(f"Правило '{r_name}': таймер истёк, выключен {tgt}")
+
+                t = threading.Timer(tsec, off_timer)
+                t.daemon = True
+                rt["timer"] = t
+                t.start()
 
     # ------------------------------------------------------------------------
     # Логика выключателей
