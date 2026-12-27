@@ -43,7 +43,7 @@
     <button class="tab" data-tab="motion">4. Автоматика и датчики</button>
     <button class="tab" data-tab="curtains">5. Шторы</button>
     <button class="tab" data-tab="heating">6. Тёплый пол</button>
-    <button class="tab" data-tab="passport">7. Паспорт (PDF)</button>
+    <button class="tab" data-tab="passport">7. Документация (PDF)</button>
     <button class="tab" data-tab="system">8. Сервис и Инструменты WB</button>
     <div class="tabs-right">
       <button id="btnApplyConfig" class="btn btn-sm btn-ok">Применить на WB</button>
@@ -115,17 +115,17 @@
             <div class="capture-box">
               <div class="capture-head">
                 <label>Физический вход WB</label>
-                <button id="btnCaptureInput" class="btn btn-capture">Поймать нажатие</button>
+                <button id="btnCaptureInput" class="btn btn-capture">Определить вход</button>
               </div>
               <input id="keInput" type="text" placeholder="wb-mr6c_12/Input 1" list="inputsDatalist" />
               <datalist id="inputsDatalist"></datalist>
 
               <div class="fact-row">
-                <label>Что срабатывает сейчас (факт при путанице)</label>
-                <input id="keCurrentOutput" type="text" placeholder="Заполнится само при нажатии" list="outputsDatalist" />
+                <label>Текущая привязка выхода (фактическая)</label>
+                <input id="keCurrentOutput" type="text" placeholder="Определится автоматически при нажатии" list="outputsDatalist" />
               </div>
               <div id="conflictAlert" class="conflict-alert hidden">
-                Зафиксирована путаница: сейчас дёргается другой выход. Во вкладке "6. Контроллер и RPC" можно отвязать старую матрицу.
+                Текущая привязка отличается от назначенной. Необходимо отключить прежнюю прямую связь на модуле во вкладке "Сервис и Инструменты WB".
               </div>
             </div>
 
@@ -150,7 +150,7 @@
                 <label>Целевой выход или штора</label>
                 <div class="target-row">
                   <select id="keShortTarget"></select>
-                  <button id="btnTestShort" class="btn btn-sm btn-outline">Моргнуть</button>
+                  <button id="btnTestShort" class="btn btn-sm btn-outline">Тест</button>
                 </div>
               </div>
               <div class="field hidden" id="keShortTarget2Wrap">
@@ -211,7 +211,7 @@
         <div class="panel-header">
           <div>
             <h2>Выходы контроллера (реле, диммеры, нагрузки)</h2>
-            <p class="muted">Прозвоните выходы кнопкой "Моргнуть" и дайте им человеческие названия.</p>
+            <p class="muted">Проверяйте каналы кнопкой "Тест" и назначайте понятные названия и помещения.</p>
           </div>
           <div class="workspace-actions">
             <button id="btnResetClean" class="btn btn-danger-outline">Очистить всё (чистый лист)</button>
@@ -369,12 +369,12 @@
       </div>
     </section>
 
-    <!-- ВКЛАДКА 5: ПАСПОРТ PDF -->
+    <!-- ВКЛАДКА 7: ДОКУМЕНТАЦИЯ ОБЪЕКТА (PDF) -->
     <section id="tab-passport" class="tab-panel">
       <div class="passport-toolbar no-print">
         <div>
-          <h2>Паспорт выключателей и план исправления путаницы</h2>
-          <p class="muted">Готовый лист для печати или сохранения в PDF для заказчика и монтажника.</p>
+          <h2>Схема распределения выключателей</h2>
+          <p class="muted">Печатная документация объекта с раскладкой клавиш по помещениям и ведомостью переназначений.</p>
         </div>
         <button id="btnPrintPassport" class="btn btn-primary">Печать / Сохранить в PDF</button>
       </div>
@@ -472,11 +472,11 @@
             <div id="templatesList" class="checklist-box"></div>
           </div>
 
-          <!-- 6. Для продвинутых: ручная запись регистра -->
+          <!-- 6. Расширенные настройки Modbus -->
           <div class="panel-card">
             <details>
-              <summary style="cursor:pointer;font-weight:700;font-size:13px;">Для продвинутых: ручная запись одного регистра Modbus (MQTT RPC)</summary>
-              <p class="muted" style="margin:8px 0;">Инженерная отвёртка: позволяет записать любое число напрямую в регистр модуля без остановки шины (например, отвязать вход WB-MR от локального реле: регистр = 8 + номер входа, значение 5).</p>
+              <summary style="cursor:pointer;font-weight:700;font-size:13px;">Расширенные настройки: прямая запись регистра Modbus</summary>
+              <p class="muted" style="margin:8px 0;">Позволяет записать значение в регистр Modbus без остановки шины (например, для отключения локальной привязки входа WB-MR: регистр = 8 + номер входа, значение 5).</p>
               <div class="rpc-grid">
                 <div class="field"><label>Порт / Шлюз</label><select id="rpcPort"></select></div>
                 <div class="field"><label>Скорость</label><input id="rpcBaud" type="number" value="115200" /></div>
@@ -502,7 +502,7 @@
           </div>
 
           <div class="panel-card">
-            <h3>Конфликты клавиш (где нужно отвязать старую связь)</h3>
+            <h3>Переназначение входов (требуется отключение прежней связи)</h3>
             <div id="matrixChecklist" class="checklist-box"></div>
           </div>
         </div>

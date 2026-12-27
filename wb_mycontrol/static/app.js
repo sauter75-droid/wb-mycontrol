@@ -249,8 +249,8 @@
               const sceneInfo = (config.scenes || []).find((x) => x.id === key.shortTarget);
               const title = key.label || (sceneInfo ? sceneInfo.name : '') || (curtInfo ? curtInfo.name : '') || (outInfo ? outInfo.name : '') || `Кл ${ki + 1}`;
               let badges = '';
-              if (conflict) badges += '<span class="mini-tag warn">Путаница</span>';
-              else if (configured) badges += '<span class="mini-tag ok">OK</span>';
+              if (conflict) badges += '<span class="mini-tag warn">Переназначен</span>';
+              else if (configured) badges += '<span class="mini-tag ok">Настроен</span>';
               if (key.doubleAction && key.doubleAction !== 'none') badges += '<span class="mini-tag">2x</span>';
               if (key.longAction && key.longAction !== 'none') badges += '<span class="mini-tag">Удерж</span>';
 
@@ -368,7 +368,7 @@
         <td><input class="f-name" value="${escapeHtml(o.name || '')}" /></td>
         <td><select class="f-room">${rOpts}</select></td>
         <td><select class="f-type">${tOpts}</select></td>
-        <td><button class="btn btn-sm btn-outline btn-blink">Моргнуть</button></td>
+        <td><button class="btn btn-sm btn-outline btn-blink">Тест</button></td>
         <td><button class="btn btn-sm btn-danger-outline btn-del">Удалить</button></td>
       `;
       tr.querySelector('.f-topic').onchange = (e) => { o.topic = e.target.value.trim(); scheduleApply(); populateSelects(); };
@@ -797,7 +797,7 @@
   function renderPassport() {
     const box = document.getElementById('passportContent');
     const conflicts = [];
-    let html = `<div style="margin-bottom:14px;"><h2 style="margin:0 0 4px 0;">Паспорт объекта: ${escapeHtml(config.name)}</h2><div class="muted">Дата: ${new Date().toLocaleDateString('ru-RU')} | Помещений: ${(config.rooms || []).length}</div></div>`;
+    let html = `<div style="margin-bottom:14px;"><h2 style="margin:0 0 4px 0;">Схема распределения выключателей: ${escapeHtml(config.name)}</h2><div class="muted">Дата: ${new Date().toLocaleDateString('ru-RU')} | Помещений: ${(config.rooms || []).length}</div></div>`;
 
     (config.rooms || []).forEach((room) => {
       html += `<div class="passport-room"><h3>Помещение: ${escapeHtml(room.name)}</h3>`;
@@ -831,7 +831,7 @@
     });
 
     if (conflicts.length) {
-      html += `<div class="passport-room"><h3>План исправления путаницы (Было / Станет)</h3><table class="data-table"><thead><tr><th>Помещение / Блок</th><th>Позиция</th><th>Вход</th><th>Было (ошибка)</th><th>Станет</th></tr></thead><tbody>${conflicts
+      html += `<div class="passport-room"><h3>Ведомость переназначения каналов</h3><table class="data-table"><thead><tr><th>Помещение / Блок</th><th>Позиция</th><th>Вход</th><th>Прежняя привязка</th><th>Новая привязка</th></tr></thead><tbody>${conflicts
         .map((cf) => `<tr><td>${escapeHtml(cf.room)} / ${escapeHtml(cf.frame)}</td><td>${escapeHtml(cf.pos)}</td><td><code>${escapeHtml(cf.input)}</code></td><td style="color:#b35900;"><code>${escapeHtml(cf.was)}</code></td><td style="color:#1a7f37;font-weight:700;"><code>${escapeHtml(cf.will)}</code></td></tr>`)
         .join('')}</tbody></table></div>`;
     }
@@ -853,8 +853,8 @@
             post.keys.forEach((key, ki) => {
               if (hasConflict(key)) {
                 items.push({
-                  title: `Отвязать вход ${key.input}`,
-                  text: `${room.name}, ${frame.title} (Р${r + 1}-П${c + 1}-К${ki + 1}): сейчас дёргает ${key.currentOutput}, а должен ${key.shortTarget}.`,
+                  title: `Отключить прежнюю привязку входа ${key.input}`,
+                  text: `${room.name}, ${frame.title} (Р${r + 1}-П${c + 1}-К${ki + 1}): прежний выход ${key.currentOutput}, новый выход ${key.shortTarget}.`,
                 });
               }
             });
@@ -979,7 +979,7 @@
   function stopCapture() {
     captureListening = false;
     const b = document.getElementById('btnCaptureInput');
-    if (b) { b.classList.remove('listening'); b.textContent = 'Поймать нажатие'; }
+    if (b) { b.classList.remove('listening'); b.textContent = 'Определить вход'; }
   }
 
   function handleLiveEvent(ev) {
