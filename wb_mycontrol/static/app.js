@@ -264,19 +264,41 @@
             post.keys.forEach((key, ki) => {
               const isSel = selectedKeyRef && selectedKeyRef.frameId === frame.id && selectedKeyRef.r === r && selectedKeyRef.c === c && selectedKeyRef.keyIndex === ki;
               const conflict = hasConflict(key);
-              const configured = Boolean(key.input && (key.shortTarget || ['room_off', 'home_off'].includes(key.shortAction)));
+              const configured = Boolean(
+                key.input &&
+                  (key.shortTarget ||
+                    ['room_off', 'home_off'].includes(key.shortAction) ||
+                    (key.doubleAction && key.doubleAction !== 'none') ||
+                    (key.longAction && key.longAction !== 'none'))
+              );
               const kEl = document.createElement('div');
               kEl.className = 'switch-key' + (isSel ? ' selected' : '') + (conflict ? ' conflict' : configured ? ' configured' : '');
 
               const outInfo = getOutputInfo(key.shortTarget);
               const curtInfo = (config.curtains || []).find((x) => x.id === key.shortTarget);
               const sceneInfo = (config.scenes || []).find((x) => x.id === key.shortTarget);
-              const title = key.label || (sceneInfo ? sceneInfo.name : '') || (curtInfo ? curtInfo.name : '') || (outInfo ? outInfo.name : '') || `Кл ${ki + 1}`;
+              const autoShortTitle =
+                key.shortAction === 'home_off'
+                  ? 'Мастер: всё выкл'
+                  : key.shortAction === 'room_off'
+                  ? 'Выкл комнату'
+                  : sceneInfo
+                  ? `Сцена: ${sceneInfo.name}`
+                  : curtInfo
+                  ? curtInfo.name
+                  : outInfo
+                  ? outInfo.name
+                  : '';
+              const title = key.label || autoShortTitle || `Кл ${ki + 1}`;
               let badges = '';
               if (conflict) badges += '<span class="mini-tag warn">Переназначен</span>';
               else if (configured) badges += '<span class="mini-tag ok">Настроен</span>';
               if (key.doubleAction && key.doubleAction !== 'none') badges += '<span class="mini-tag">2x</span>';
-              if (key.longAction && key.longAction !== 'none') badges += '<span class="mini-tag">Удерж</span>';
+              if (key.longAction && key.longAction !== 'none') {
+                const lScene = (config.scenes || []).find((x) => x.id === key.longTarget);
+                const lTag = key.longAction === 'home_off' ? 'Удерж: Всё выкл' : key.longAction === 'room_off' ? 'Удерж: Комн' : lScene ? `Удерж: ${lScene.name}` : 'Удерж';
+                badges += `<span class="mini-tag">${escapeHtml(lTag)}</span>`;
+              }
 
               kEl.innerHTML = `<div class="key-title">${escapeHtml(title)}</div><div class="key-meta">${escapeHtml(key.input || 'Нет входа')}</div><div class="key-badges">${badges}</div>`;
               kEl.onclick = () => {
@@ -1716,7 +1738,17 @@
     bindKey('keNote', 'note');
 
     document.getElementById('btnTestShort').onclick = () => { const k = getSelectedKey(); if (k && k.shortTarget) blinkOutput(k.shortTarget); };
-    document.getElementById('btnClearKey').onclick = () => { const k = getSelectedKey(); if (k) { Object.assign(k, createKey(k.index)); scheduleApply(); renderFrames(); renderKeyEditor(); } };
+    document.getElementById('btnSaveKey').onclick = () => {
+      scheduleApply(true);
+      renderFrames();
+      const st = document.getElementById('keySaveStatus');
+      if (st) {
+        st.textContent = 'Клавиша сохранена и применена на контроллере.';
+        st.style.color = '#1a7f37';
+        setTimeout(() => { st.textContent = ''; }, 3000);
+      }
+    };
+    document.getElementById('btnClearKey').onclick = () => { const k = getSelectedKey(); if (k) { Object.assign(k, createKey(k.index)); scheduleApply(true); renderFrames(); renderKeyEditor(); } };
 
     document.querySelectorAll('#devCatTabs .cat-btn').forEach((btn) => {
       btn.onclick = () => {

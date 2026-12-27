@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.5.1</div>
+      <div class="brand">WB MyControl v1.5.2</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -114,20 +114,23 @@
 
             <div class="capture-box">
               <div class="capture-head">
-                <label>Физический вход WB</label>
-                <button id="btnCaptureInput" class="btn btn-capture">Определить вход</button>
+                <label>Физический вход WB (к чему подключена кнопка)</label>
+                <button id="btnCaptureInput" class="btn btn-sm btn-capture">Определить вход</button>
               </div>
-              <input id="keInput" type="text" placeholder="wb-mr6c_12/Input 1" list="inputsDatalist" />
+              <input id="keInput" type="text" style="width:100%;padding:7px 8px;border:1px solid #94a3b8;border-radius:6px;font-family:Consolas,monospace;font-size:13px;" placeholder="Нажмите 'Определить вход' или введите, напр. wb-gpio/EXT3_IN13" list="inputsDatalist" />
               <datalist id="inputsDatalist"></datalist>
 
-              <div class="fact-row">
-                <label>Текущая привязка выхода (фактическая)</label>
-                <input id="keCurrentOutput" type="text" placeholder="Определится автоматически при нажатии" list="outputsDatalist" />
-              </div>
               <div id="liveMonitorBox" style="margin-top:8px;padding:6px 8px;background:#eef2f7;border-radius:6px;font-size:11px;font-family:Consolas,monospace;">
                 <div>Последний вход: <strong id="monLastIn">ожидание...</strong></div>
                 <div>Последний выход: <strong id="monLastOut">ожидание...</strong></div>
               </div>
+
+              <details style="margin-top:6px;">
+                <summary style="cursor:pointer;font-size:11px;color:#617083;">Дополнительно: прежняя привязка выхода (при переназначении)</summary>
+                <div class="fact-row">
+                  <input id="keCurrentOutput" type="text" placeholder="Заполняется автоматически при прозвонке" list="outputsDatalist" />
+                </div>
+              </details>
               <div id="conflictAlert" class="conflict-alert hidden">
                 Текущая привязка отличается от назначенной. Необходимо отключить прежнюю прямую связь на модуле во вкладке "Сервис и Инструменты WB".
               </div>
@@ -186,6 +189,7 @@
               <div class="field">
                 <select id="keLongAction">
                   <option value="none">Не используется</option>
+                  <option value="run_scene">Запустить сцену</option>
                   <option value="dim">Переключить яркость диммера</option>
                   <option value="toggle">Переключить выход</option>
                   <option value="off">Выключить выход</option>
@@ -203,7 +207,11 @@
               <input id="keNote" type="text" placeholder="Комментарий монтажнику" />
             </div>
 
-            <button id="btnClearKey" class="btn btn-sm btn-danger-outline full-width">Очистить клавишу</button>
+            <div style="display:flex;gap:8px;margin-bottom:8px;">
+              <button id="btnSaveKey" class="btn btn-ok" style="flex:1;">Сохранить клавишу</button>
+              <button id="btnClearKey" class="btn btn-sm btn-danger-outline">Очистить</button>
+            </div>
+            <div id="keySaveStatus" class="muted" style="text-align:center;min-height:16px;"></div>
           </div>
         </aside>
       </div>
