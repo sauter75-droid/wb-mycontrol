@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from . import APP_ID, APP_TITLE, APP_VERSION
 from .engine import classify_control
+from .wb_tools import adopt_new_module_baud, create_full_backup, list_backups, replace_burned_module, restore_full_backup, start_fw_update_all
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
@@ -144,6 +145,9 @@ def make_handler(engine, web_port):
                     },
                 )
 
+            if path == "/api/tools/backups":
+                return self._send_json(200, list_backups(engine))
+
             if path == "/api/devices":
                 out = []
                 for dev_id, d in engine.devices.items():
@@ -251,6 +255,37 @@ def make_handler(engine, web_port):
                     value=body.get("value", 5),
                 )
                 return self._send_json(200, res)
+
+            if path == "/api/tools/adopt_module":
+                res = adopt_new_module_baud(
+                    engine,
+                    port_path=body.get("port", "/dev/ttyRS485-2"),
+                    current_slave=body.get("currentSlave", 1),
+                    target_baud=body.get("targetBaud", 115200),
+                    new_slave=body.get("newSlave"),
+                    current_baud=body.get("currentBaud", 9600),
+                )
+                return self._send_json(200, res)
+
+            if path == "/api/tools/replace_module":
+                res = replace_burned_module(engine, body.get("oldDevId", ""), body.get("newDevId", ""))
+                return self._send_json(200, res)
+
+            if path == "/api/tools/backup_create":
+                res = create_full_backup(engine, label=body.get("label", ""))
+                return self._send_json(200, res)
+
+            if path == "/api/tools/backup_restore":
+                res = restore_full_backup(engine, body.get("filename", ""))
+                return self._send_json(200, res)
+
+            if path == "/api/tools/fw_update_all":
+                res = start_fw_update_all(engine)
+                return self._send_json(200, res)
+
+            if path == "/api/tools/publish_rooms":
+                engine.publish_all_virtual_devices()
+                return self._send_json(200, {"ok": True})
 
             return self._send_json(404, {"error": "Неизвестный метод API"})
 

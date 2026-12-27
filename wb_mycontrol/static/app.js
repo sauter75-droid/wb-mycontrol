@@ -865,6 +865,49 @@
     box.innerHTML = items.length
       ? items.map((it) => `<div class="check-item warn"><h4>${escapeHtml(it.title)}</h4><p>${escapeHtml(it.text)}</p></div>`).join('')
       : '<div class="empty-state">Конфликтов не зафиксировано.</div>';
+    loadBackupsList();
+  }
+
+  async function loadBackupsList() {
+    const box = document.getElementById('backupsList');
+    if (!box) return;
+    try {
+      const data = await (await fetch('api/tools/backups')).json();
+      const items = data.items || [];
+      if (!items.length) {
+        box.innerHTML = `<div class="empty-state">Снимков пока нет. Папка хранения: ${escapeHtml(data.dir || '')}</div>`;
+        return;
+      }
+      box.innerHTML = items
+        .map(
+          (b) => `
+          <div class="check-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div>
+              <h4 style="margin:0;">${escapeHtml(b.filename)}</h4>
+              <p style="margin:2px 0 0 0;">${escapeHtml(b.mtime)} | ${(b.size / 1024).toFixed(1)} КБ</p>
+            </div>
+            <button class="btn btn-sm btn-outline btn-restore-bk" data-fn="${escapeHtml(b.filename)}">Восстановить</button>
+          </div>`
+        )
+        .join('');
+      box.querySelectorAll('.btn-restore-bk').forEach((btn) => {
+        btn.onclick = async () => {
+          const fn = btn.dataset.fn;
+          if (!confirm(`Восстановить снимок "${fn}" (включая wb-mqtt-serial.conf)?`)) return;
+          const res = await (await fetch('api/tools/backup_restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: fn }),
+          })).json();
+          if (res.ok) {
+            alert('Восстановлено: ' + (res.restored || []).join(', '));
+            location.reload();
+          } else {
+            alert('Ошибка восстановления: ' + (res.error || 'неизвестно'));
+          }
+        };
+      });
+    } catch (_) {}
   }
 
   // ============================================================================
@@ -1259,6 +1302,70 @@
         } catch (err) { alert('Ошибка JSON: ' + err.message); }
       };
       r.readAsText(f);
+    };
+
+    document.getElementById('btnAdoptModule').onclick = async () => {
+      const resp = await fetch('api/tools/adopt_module', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          port: document.getElementById('adoptPort').value.trim(),
+          currentBaud: Number(document.getElementById('adoptCurBaud').value || 9600),
+          currentSlave: Number(document.getElementById('adoptCurSlave').value || 1),
+          targetBaud: Number(document.getElementById('adoptTargetBaud').value || 115200),
+          newSlave: document.getElementById('adoptNewSlave').value.trim(),
+        }),
+      });
+      const res = await resp.json();
+      document.getElementById('adoptResult').textContent = res.ok
+        ? 'Команда перевода скорости отправлена в шину! Теперь можно запускать поиск устройств в WB.'
+        : 'Команда сформирована, но нет активного MQTT подключения: ' + JSON.stringify(res.steps || res.error);
+    };
+
+    document.getElementById('btnReplaceModule').onclick = async () => {
+      const oldDevId = document.getElementById('repOldDev').value.trim();
+      const newDevId = document.getElementById('repNewDev').value.trim();
+      if (!oldDevId || !newDevId) { alert('Укажите старый и новый модуль (например wb-mr6c_12 и wb-mr6c_158).'); return; }
+      if (!confirm(`Заменить ${oldDevId} на ${newDevId} во всех настройках и в wb-mqtt-serial.conf?`)) return;
+      const res = await (await fetch('api/tools/replace_module', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldDevId, newDevId }),
+      })).json();
+      document.getElementById('replaceResult').textContent = res.ok
+        ? `Готово! Обновлено привязок: ${res.replacedLinks}. ${res.serialMessage}`
+        : `Ошибка: ${res.error}`;
+      if (res.ok) {
+        const fresh = await (await fetch('api/config')).json();
+        if (fresh.config) { config = fresh.config; renderAll(); }
+        loadBackupsList();
+      }
+    };
+
+    document.getElementById('btnCreateBackup').onclick = async () => {
+      const label = prompt('Короткая пометка для снимка (опционально, латиницей или цифрами):', '') || '';
+      const res = await (await fetch('api/tools/backup_create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label }),
+      })).json();
+      if (res.ok) {
+        loadBackupsList();
+        alert(`Снимок сохранён: ${res.filename}`);
+      }
+    };
+
+    document.getElementById('btnFwUpdateAll').onclick = async () => {
+      if (!confirm('Запустить фоновое обновление прошивок всех модулей WB (wb-mcu-fw-updater update-all)? Во время обновления модули на шине будут по очереди перезапускаться.')) return;
+      const res = await (await fetch('api/tools/fw_update_all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      document.getElementById('toolsResult').textContent = res.ok ? res.message : `Ошибка: ${res.error}`;
+    };
+
+    document.getElementById('btnPublishRooms').onclick = async () => {
+      const res = await (await fetch('api/tools/publish_rooms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      document.getElementById('toolsResult').textContent = res.ok
+        ? 'Названия выходов по комнатам опубликованы в Wiren Board (устройства mc_room_*).'
+        : 'Ошибка публикации.';
     };
 
     document.getElementById('btnSendRpc').onclick = async () => {

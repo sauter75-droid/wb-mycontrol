@@ -318,6 +318,38 @@ class AutomationEngine:
                 ],
             )
 
+        # Карточки помещений с человеческими названиями выходов (двусторонняя синхронизация с реальными реле/диммерами)
+        self._room_vdev_map = {}  # ("room_<rid>", "out_<i>") -> physical_topic
+        self._phys_to_room_vdev = {}  # physical_topic -> (vdev_id, ctrl_id)
+        with self.lock:
+            rooms = list(self.config.get("rooms", []))
+            outputs = list(self.config.get("outputs", []))
+        for room in rooms:
+            rid = room["id"]
+            r_outs = [o for o in outputs if o.get("roomId") == rid and o.get("topic")]
+            if not r_outs:
+                continue
+            vdev_id = f"mc_room_{rid}"
+            ctrls = []
+            for idx, o in enumerate(r_outs):
+                cid = f"out_{idx + 1}"
+                is_dim = o.get("loadType") == "dimmer"
+                cur_val = self.values.get(o["topic"], "0")
+                ctrl_def = {
+                    "id": cid,
+                    "title": o.get("name") or o["topic"],
+                    "type": "range" if is_dim else "switch",
+                    "value": cur_val,
+                    "order": idx + 1,
+                }
+                if is_dim:
+                    ctrl_def["min"] = 0
+                    ctrl_def["max"] = 100
+                ctrls.append(ctrl_def)
+                self._room_vdev_map[(f"room_{rid}", cid)] = o["topic"]
+                self._phys_to_room_vdev[o["topic"]] = (vdev_id, cid)
+            self.mqtt.publish_wb_virtual_device(vdev_id, room.get("name", rid), ctrls)
+
         # Тёплый пол
         for h in heating:
             hid = h["id"]
@@ -420,6 +452,11 @@ class AutomationEngine:
             "wb_event",
             {"ts": int(time.time() * 1000), "topic": topic, "value": value, "prev": prev, "role": role},
         )
+        # Зеркалируем состояние физического выхода в виртуальную карточку комнаты
+        mirror = getattr(self, "_phys_to_room_vdev", {}).get(topic)
+        if mirror and self.mqtt.connected:
+            self.mqtt.publish(f"/devices/{mirror[0]}/controls/{mirror[1]}", str(value), retain=True)
+
         if not self.config.get("engineEnabled", True):
             return
         if role == "input":
@@ -964,6 +1001,12 @@ class AutomationEngine:
                 self.set_night_override("night" if str(value) in ("1", "true", "True") else "day")
             else:
                 self.run_scene(ctrl_id)
+            return
+
+        # Управление реальным выходом через человеческую карточку комнаты (mc_room_<rid>)
+        phys_topic = getattr(self, "_room_vdev_map", {}).get((obj_id, ctrl_id))
+        if phys_topic:
+            self.set_output(phys_topic, str(value), manual=True)
             return
 
         curt = next((c for c in self.config.get("curtains", []) if c["id"] == obj_id), None)

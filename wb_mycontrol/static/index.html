@@ -10,7 +10,7 @@
   <!-- Верхняя панель модуля -->
   <header class="topbar no-print">
     <div class="topbar-left">
-      <div class="brand">WB MyControl v1.2.1</div>
+      <div class="brand">WB MyControl v1.3</div>
       <input id="projectNameInput" class="project-name-input" type="text" value="Мой объект" title="Название объекта" />
       <label class="engine-toggle" title="Включает и выключает живую обработку автоматики на контроллере">
         <input id="chkEngineEnabled" type="checkbox" checked />
@@ -44,7 +44,7 @@
     <button class="tab" data-tab="curtains">5. Шторы</button>
     <button class="tab" data-tab="heating">6. Тёплый пол</button>
     <button class="tab" data-tab="passport">7. Паспорт (PDF)</button>
-    <button class="tab" data-tab="system">8. Контроллер / RPC</button>
+    <button class="tab" data-tab="system">8. Сервис и Инструменты WB</button>
     <div class="tabs-right">
       <button id="btnApplyConfig" class="btn btn-sm btn-ok">Применить на WB</button>
       <button id="btnExportJson" class="btn btn-sm btn-outline">Бэкап JSON</button>
@@ -381,39 +381,117 @@
       <div id="passportContent" class="passport-sheet"></div>
     </section>
 
-    <!-- ВКЛАДКА 6: КОНТРОЛЛЕР, RPC И ЛОГ -->
+    <!-- ВКЛАДКА 8: СЕРВИС И ИНСТРУМЕНТЫ ИНТЕГРАТОРА -->
     <section id="tab-system" class="tab-panel">
       <div class="export-grid">
-        <div class="panel-card">
-          <div class="panel-header">
-            <div>
-              <h2>Прямая запись регистра Modbus (MQTT RPC)</h2>
-              <p class="muted">Позволяет отвязать вход реле WB-MR от локального выхода прямо через MQTT без SSH. Для WB-MR: регистр режима входа = 8 + номер входа (например, вход 1 это регистр 9), значение 5 = только Modbus (отвязан).</p>
-            </div>
-          </div>
-          <div class="rpc-grid">
-            <div class="field"><label>Порт RS-485</label><input id="rpcPort" type="text" value="/dev/ttyRS485-1" /></div>
-            <div class="field"><label>Скорость</label><input id="rpcBaud" type="number" value="9600" /></div>
-            <div class="field"><label>Modbus адрес (slave)</label><input id="rpcSlave" type="number" value="12" /></div>
-            <div class="field"><label>Регистр (десятичный)</label><input id="rpcReg" type="number" value="9" /></div>
-            <div class="field"><label>Значение (5 = отвязать вход)</label><input id="rpcVal" type="number" value="5" /></div>
-          </div>
-          <button id="btnSendRpc" class="btn btn-primary">Отправить запись регистра (0x06)</button>
-          <div id="rpcResult" class="muted" style="margin-top:8px;"></div>
+        <div style="display:flex;flex-direction:column;gap:14px;">
 
-          <div class="divider"></div>
-          <h3>Конфликты (где нужно отвязать старую связь)</h3>
-          <div id="matrixChecklist" class="checklist-box"></div>
+          <!-- 1. Подключить новый модуль (9600 на 115200) -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>1. Перевести новый модуль с 9600 на скорость шины</h2>
+                <p class="muted">Подключите новый модуль WB к живой шине 115200, введите его заводской адрес с наклейки и нажмите кнопку. Модуль переведёт его на скорость шины без отключения остальных устройств (регистр 110).</p>
+              </div>
+            </div>
+            <div class="rpc-grid">
+              <div class="field"><label>Порт RS-485</label><input id="adoptPort" type="text" value="/dev/ttyRS485-2" /></div>
+              <div class="field"><label>Текущая скорость</label><input id="adoptCurBaud" type="number" value="9600" /></div>
+              <div class="field"><label>Адрес с наклейки</label><input id="adoptCurSlave" type="number" value="1" /></div>
+              <div class="field">
+                <label>Нужная скорость шины</label>
+                <select id="adoptTargetBaud">
+                  <option value="115200" selected>115200</option>
+                  <option value="57600">57600</option>
+                  <option value="38400">38400</option>
+                  <option value="19200">19200</option>
+                  <option value="9600">9600</option>
+                </select>
+              </div>
+              <div class="field"><label>Новый адрес (опц.)</label><input id="adoptNewSlave" type="number" placeholder="не менять" /></div>
+            </div>
+            <button id="btnAdoptModule" class="btn btn-primary">Перевести модуль на скорость шины</button>
+            <div id="adoptResult" class="muted" style="margin-top:6px;"></div>
+          </div>
+
+          <!-- 2. Замена сгоревшего модуля -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>2. Замена сгоревшего модуля (клонирование в 1 клик)</h2>
+                <p class="muted">Переносит все настройки (входы, выходы, mapping-матрицы) в wb-mqtt-serial.conf со старого адреса на новый и автоматически обновляет все привязки в рамках, сценах, шторах и правилах. Перед заменой сам делает бэкап.</p>
+              </div>
+            </div>
+            <div class="rpc-grid">
+              <div class="field"><label>Старый (сгоревший) модуль</label><input id="repOldDev" type="text" placeholder="например: wb-mr6c_12" /></div>
+              <div class="field"><label>Новый модуль</label><input id="repNewDev" type="text" placeholder="например: wb-mr6c_158" /></div>
+            </div>
+            <button id="btnReplaceModule" class="btn btn-ok">Заменить старый модуль на новый</button>
+            <div id="replaceResult" class="muted" style="margin-top:6px;"></div>
+          </div>
+
+          <!-- 3. Полные снимки (бэкапы) контроллера -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>3. Полный снимок (бэкап) контроллера и восстановление</h2>
+                <p class="muted">Сохраняет wb-mqtt-serial.conf (все mapping-матрицы и настройки модулей) + wb-rules + настройки WB MyControl на раздел /mnt/data (55 ГБ). Защищает от потери настроек после обновлений.</p>
+              </div>
+              <button id="btnCreateBackup" class="btn btn-primary">Сделать снимок сейчас</button>
+            </div>
+            <div id="backupsList" class="checklist-box"></div>
+          </div>
+
+          <!-- 4. Прошивки всех модулей и публикация имён в WB -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>4. Обслуживание контроллера</h2>
+                <p class="muted">Массовое обновление прошивок всех модулей WB в защищённом фоновом режиме (не боится закрытия браузера) и публикация ваших названий комнат и выходов в интерфейс Wiren Board.</p>
+              </div>
+            </div>
+            <div class="workspace-actions">
+              <button id="btnFwUpdateAll" class="btn btn-primary">Обновить прошивки всех модулей WB</button>
+              <button id="btnPublishRooms" class="btn btn-ok">Опубликовать названия выходов в WB</button>
+            </div>
+            <div id="toolsResult" class="muted" style="margin-top:6px;"></div>
+          </div>
+
+          <!-- 5. Прямая запись регистра Modbus (RPC) -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>5. Прямая запись регистра Modbus (MQTT RPC)</h2>
+                <p class="muted">Для ручной отвязки входа WB-MR от локального выхода: регистр = 8 + номер входа (вход 1 = регистр 9), значение 5 = только Modbus.</p>
+              </div>
+            </div>
+            <div class="rpc-grid">
+              <div class="field"><label>Порт RS-485</label><input id="rpcPort" type="text" value="/dev/ttyRS485-2" /></div>
+              <div class="field"><label>Скорость</label><input id="rpcBaud" type="number" value="115200" /></div>
+              <div class="field"><label>Modbus адрес</label><input id="rpcSlave" type="number" value="12" /></div>
+              <div class="field"><label>Регистр</label><input id="rpcReg" type="number" value="9" /></div>
+              <div class="field"><label>Значение</label><input id="rpcVal" type="number" value="5" /></div>
+            </div>
+            <button id="btnSendRpc" class="btn btn-outline">Отправить запись регистра (0x06)</button>
+            <div id="rpcResult" class="muted" style="margin-top:6px;"></div>
+          </div>
         </div>
 
-        <div class="panel-card">
-          <div class="panel-header">
-            <div>
-              <h2>Живой журнал работы движка</h2>
-              <p class="muted">Последние события, срабатывания кнопок, штор, термостатов и RPC.</p>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>Живой журнал работы движка и прошивок</h2>
+                <p class="muted">Все события кнопок, штор, правил, RPC и ход обновления прошивок.</p>
+              </div>
             </div>
+            <pre id="liveLogBox" class="code-box"></pre>
           </div>
-          <pre id="liveLogBox" class="code-box"></pre>
+
+          <div class="panel-card">
+            <h3>Конфликты клавиш (где нужно отвязать старую связь)</h3>
+            <div id="matrixChecklist" class="checklist-box"></div>
+          </div>
         </div>
       </div>
     </section>
