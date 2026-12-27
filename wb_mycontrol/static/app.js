@@ -277,13 +277,15 @@
               const outInfo = getOutputInfo(key.shortTarget);
               const curtInfo = (config.curtains || []).find((x) => x.id === key.shortTarget);
               const sceneInfo = (config.scenes || []).find((x) => x.id === key.shortTarget);
+              const isSceneKey = key.shortAction === 'run_scene' || key.doubleAction === 'run_scene' || key.longAction === 'run_scene';
+              kEl.className = 'switch-key' + (isSel ? ' selected' : '') + (conflict ? ' conflict' : isSceneKey ? ' is-scene' : configured ? ' configured' : '');
               const autoShortTitle =
                 key.shortAction === 'home_off'
                   ? 'Мастер: всё выкл'
                   : key.shortAction === 'room_off'
                   ? 'Выкл комнату'
                   : sceneInfo
-                  ? `Сцена: ${sceneInfo.name}`
+                  ? sceneInfo.name
                   : curtInfo
                   ? curtInfo.name
                   : outInfo
@@ -292,12 +294,22 @@
               const title = key.label || autoShortTitle || `Кл ${ki + 1}`;
               let badges = '';
               if (conflict) badges += '<span class="mini-tag warn">Переназначен</span>';
+              else if (key.shortAction === 'run_scene') badges += '<span class="mini-tag scene">СЦЕНА</span>';
               else if (configured) badges += '<span class="mini-tag ok">Настроен</span>';
-              if (key.doubleAction && key.doubleAction !== 'none') badges += '<span class="mini-tag">2x</span>';
+              if (key.doubleAction && key.doubleAction !== 'none') {
+                const dScene = (config.scenes || []).find((x) => x.id === key.doubleTarget);
+                badges += key.doubleAction === 'run_scene'
+                  ? `<span class="mini-tag scene">2x: ${escapeHtml(dScene ? dScene.name : 'Сцена')}</span>`
+                  : '<span class="mini-tag">2x</span>';
+              }
               if (key.longAction && key.longAction !== 'none') {
                 const lScene = (config.scenes || []).find((x) => x.id === key.longTarget);
-                const lTag = key.longAction === 'home_off' ? 'Удерж: Всё выкл' : key.longAction === 'room_off' ? 'Удерж: Комн' : lScene ? `Удерж: ${lScene.name}` : 'Удерж';
-                badges += `<span class="mini-tag">${escapeHtml(lTag)}</span>`;
+                if (key.longAction === 'run_scene') {
+                  badges += `<span class="mini-tag scene">Удерж: ${escapeHtml(lScene ? lScene.name : 'Сцена')}</span>`;
+                } else {
+                  const lTag = key.longAction === 'home_off' ? 'Удерж: Всё выкл' : key.longAction === 'room_off' ? 'Удерж: Комн' : 'Удерж';
+                  badges += `<span class="mini-tag">${escapeHtml(lTag)}</span>`;
+                }
               }
 
               kEl.innerHTML = `<div class="key-title">${escapeHtml(title)}</div><div class="key-meta">${escapeHtml(key.input || 'Нет входа')}</div><div class="key-badges">${badges}</div>`;
@@ -365,29 +377,71 @@
     document.getElementById('keDoubleTargetWrap').classList.toggle('hidden', ['none', 'room_off', 'home_off'].includes(key.doubleAction));
     document.getElementById('keLongTargetWrap').classList.toggle('hidden', ['none', 'room_off', 'home_off'].includes(key.longAction));
     document.getElementById('conflictAlert').classList.toggle('hidden', !hasConflict(key));
+
+    // Заполняем каждый список строго под выбранный тип действия (сцены отдельно, шторы отдельно, реле/диммеры отдельно)
+    fillTargetSelectByAction('keShortTarget', sa, key.shortTarget);
+    fillTargetSelectByAction('keShortTarget2', 'toggle', key.shortTarget2);
+    fillTargetSelectByAction('keDoubleTarget', key.doubleAction, key.doubleTarget);
+    fillTargetSelectByAction('keLongTarget', key.longAction, key.longTarget);
+  }
+
+  function fillTargetSelectByAction(selectId, action, selectedVal) {
+    const sel = document.getElementById(selectId);
+    if (!sel) return;
+    const opts = [];
+
+    if (action === 'run_scene') {
+      const scenes = config.scenes || [];
+      if (!scenes.length) {
+        opts.push('<option value="">-- Сначала добавьте сцену во вкладке 3. Сцены --</option>');
+      } else {
+        opts.push('<option value="">-- Выберите сцену --</option>');
+        scenes.forEach((s) => {
+          opts.push(`<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`);
+        });
+      }
+    } else if (action && action.startsWith('curtain_')) {
+      const curtains = config.curtains || [];
+      if (!curtains.length) {
+        opts.push('<option value="">-- Сначала добавьте штору во вкладке 5. Шторы --</option>');
+      } else {
+        opts.push('<option value="">-- Выберите штору --</option>');
+        curtains.forEach((c) => {
+          opts.push(`<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`);
+        });
+      }
+    } else {
+      opts.push('<option value="">-- Выберите выход (реле / диммер) --</option>');
+      const visibleOuts = (config.outputs || []).filter((o) => !o.hidden && !['input', 'sensor', 'breaker'].includes(o.loadType));
+      // Группируем выходы по помещениям для удобства
+      const byRoom = {};
+      visibleOuts.forEach((o) => {
+        const r = getRoom(o.roomId);
+        const grp = r ? r.name : 'Без помещения';
+        if (!byRoom[grp]) byRoom[grp] = [];
+        byRoom[grp].push(o);
+      });
+      Object.keys(byRoom).sort().forEach((grp) => {
+        opts.push(`<optgroup label="${escapeHtml(grp)}">`);
+        byRoom[grp].forEach((o) => {
+          opts.push(`<option value="${escapeHtml(o.topic)}">${escapeHtml(o.name || o.topic)} [${escapeHtml(o.topic)}]</option>`);
+        });
+        opts.push('</optgroup>');
+      });
+    }
+
+    sel.innerHTML = opts.join('');
+    sel.value = selectedVal || '';
   }
 
   function populateSelects() {
-    const optsHtml = ['<option value="">-- Выберите выход, штору или сцену --</option>'];
-    (config.scenes || []).forEach((s) => {
-      optsHtml.push(`<option value="${escapeHtml(s.id)}">[Сцена] ${escapeHtml(s.name)}</option>`);
-    });
-    (config.curtains || []).forEach((c) => {
-      optsHtml.push(`<option value="${escapeHtml(c.id)}">[Штора] ${escapeHtml(c.name)}</option>`);
-    });
-    (config.outputs || []).forEach((o) => {
-      if (o.hidden) return;
-      if (o.loadType === 'input' || o.loadType === 'sensor' || o.loadType === 'breaker') return;
-      const r = getRoom(o.roomId);
-      optsHtml.push(`<option value="${escapeHtml(o.topic)}">${escapeHtml(o.name || o.topic)}${r ? ' (' + escapeHtml(r.name) + ')' : ''} [${escapeHtml(o.topic)}]</option>`);
-    });
-    const html = optsHtml.join('');
-    ['keShortTarget', 'keShortTarget2', 'keDoubleTarget', 'keLongTarget'].forEach((id) => {
-      const sel = document.getElementById(id);
-      const cur = sel.value;
-      sel.innerHTML = html;
-      sel.value = cur;
-    });
+    const key = getSelectedKey();
+    if (key) {
+      fillTargetSelectByAction('keShortTarget', key.shortAction, key.shortTarget);
+      fillTargetSelectByAction('keShortTarget2', 'toggle', key.shortTarget2);
+      fillTargetSelectByAction('keDoubleTarget', key.doubleAction, key.doubleTarget);
+      fillTargetSelectByAction('keLongTarget', key.longAction, key.longTarget);
+    }
 
     document.getElementById('inputsDatalist').innerHTML = Array.from(discoveredInputs)
       .sort()
