@@ -1304,8 +1304,14 @@
     document.getElementById('btnAddScene').onclick = () => {
       const name = prompt('Название сцены (например: Кино, Вечер, Утро):');
       if (!name || !name.trim()) return;
+      const clean = name.trim();
+      const exists = (config.scenes || []).some((x) => (x.name || '').trim().toLowerCase() === clean.toLowerCase());
+      if (exists) {
+        alert(`Сцена "${clean}" уже существует. Выберите другое название.`);
+        return;
+      }
       config.scenes = config.scenes || [];
-      config.scenes.push({ id: uid('scene'), name: name.trim(), roomId: selectedRoomId || '', steps: [] });
+      config.scenes.push({ id: uid('scene'), name: clean, roomId: selectedRoomId || '', steps: [] });
       scheduleApply();
       renderScenes();
       populateSelects();
@@ -1393,7 +1399,13 @@
     document.getElementById('btnAddRoom').onclick = () => {
       const name = prompt('Название помещения:');
       if (!name || !name.trim()) return;
-      const r = { id: uid('room'), name: name.trim(), frames: [createFrame('Блок у входа', 1, 2)] };
+      const clean = name.trim();
+      const exists = (config.rooms || []).some((x) => (x.name || '').trim().toLowerCase() === clean.toLowerCase());
+      if (exists) {
+        alert(`Помещение "${clean}" уже существует. Укажите другое название (например: "${clean} 2").`);
+        return;
+      }
+      const r = { id: uid('room'), name: clean, frames: [createFrame('Блок у входа', 1, 2)] };
       config.rooms.push(r);
       selectedRoomId = r.id;
       selectedKeyRef = null;
@@ -1404,7 +1416,16 @@
       const r = getRoom(selectedRoomId);
       if (!r) return;
       const n = prompt('Новое название:', r.name);
-      if (n && n.trim()) { r.name = n.trim(); scheduleApply(); renderAll(); }
+      if (!n || !n.trim()) return;
+      const clean = n.trim();
+      const exists = (config.rooms || []).some((x) => x.id !== r.id && (x.name || '').trim().toLowerCase() === clean.toLowerCase());
+      if (exists) {
+        alert(`Помещение "${clean}" уже существует. Выберите другое название.`);
+        return;
+      }
+      r.name = clean;
+      scheduleApply();
+      renderAll();
     };
     document.getElementById('btnDeleteRoom').onclick = () => {
       const r = getRoom(selectedRoomId);
