@@ -1109,10 +1109,16 @@
   }
 
   function handleLiveEvent(ev) {
-    document.getElementById('tickerText').textContent = `${new Date().toLocaleTimeString('ru-RU')} | ${ev.topic} = ${ev.value} (${ev.role})`;
+    // Показываем в верхней ленте только реальные входы и выходы (чтобы датчики напряжения не перебивали)
+    if (ev.role === 'input' || ev.role === 'output') {
+      const roleRu = ev.role === 'input' ? 'ВХОД' : 'ВЫХОД';
+      document.getElementById('tickerText').textContent = `${new Date().toLocaleTimeString('ru-RU')} | [${roleRu}] ${ev.topic} = ${ev.value}`;
+    }
     if (ev.role === 'input') {
       const base = ev.topic.replace(/\s+(Single|Double|Long|Shortlong)\s+Press\s+Counter$/i, '');
       discoveredInputs.add(base);
+      const mIn = document.getElementById('monLastIn');
+      if (mIn) mIn.textContent = `${base} (${ev.value})`;
       if (captureListening && selectedKeyRef) {
         const key = getSelectedKey();
         if (key) {
@@ -1126,7 +1132,9 @@
         }
       }
     } else if (ev.role === 'output') {
-      if (lastCapturedKeyRef && Date.now() - lastCaptureTime < 1800) {
+      const mOut = document.getElementById('monLastOut');
+      if (mOut) mOut.textContent = `${ev.topic} (${ev.value})`;
+      if (lastCapturedKeyRef && Date.now() - lastCaptureTime < 2200) {
         const prev = selectedKeyRef;
         selectedKeyRef = lastCapturedKeyRef;
         const key = getSelectedKey();

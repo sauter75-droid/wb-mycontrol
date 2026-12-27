@@ -124,6 +124,10 @@
                 <label>Текущая привязка выхода (фактическая)</label>
                 <input id="keCurrentOutput" type="text" placeholder="Определится автоматически при нажатии" list="outputsDatalist" />
               </div>
+              <div id="liveMonitorBox" style="margin-top:8px;padding:6px 8px;background:#eef2f7;border-radius:6px;font-size:11px;font-family:Consolas,monospace;">
+                <div>Последний вход: <strong id="monLastIn">ожидание...</strong></div>
+                <div>Последний выход: <strong id="monLastOut">ожидание...</strong></div>
+              </div>
               <div id="conflictAlert" class="conflict-alert hidden">
                 Текущая привязка отличается от назначенной. Необходимо отключить прежнюю прямую связь на модуле во вкладке "Сервис и Инструменты WB".
               </div>

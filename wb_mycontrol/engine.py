@@ -448,10 +448,12 @@ class AutomationEngine:
         self._process_live_event(topic, str(value), prev, role)
 
     def _process_live_event(self, topic, value, prev, role):
-        self._emit_ui_event(
-            "wb_event",
-            {"ts": int(time.time() * 1000), "topic": topic, "value": value, "prev": prev, "role": role},
-        )
+        # Не засоряем живую прослушку системным шумом (battery, wb-adc, hwmon, system)
+        if role != "system":
+            self._emit_ui_event(
+                "wb_event",
+                {"ts": int(time.time() * 1000), "topic": topic, "value": value, "prev": prev, "role": role},
+            )
         # Зеркалируем состояние физического выхода в виртуальную карточку комнаты
         mirror = getattr(self, "_phys_to_room_vdev", {}).get(topic)
         if mirror and self.mqtt.connected:
